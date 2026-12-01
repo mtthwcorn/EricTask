@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.5.0',
+  appVersion: '0.5.1',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -35,7 +35,7 @@ const CONFIG = {
   //         being delivered (it only goes black if the task stops itself).
   // false = the screen goes black (backgroundColor) during the juice and the
   //         cooldown below, as a cue that green = touch now.
-  anywhereStayGreen: true,
+  anywhereStayGreen: false,
 
   // Inter-trial interval: wait after each juice delivery before the next touch
   // is rewarded, drawn uniformly between the two values (ms). Touches during
