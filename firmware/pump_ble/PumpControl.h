@@ -29,3 +29,14 @@ struct PumpControl {
   }
   void stop() { running = false; wireless = false; }
 };
+
+// Motor speed, as a percentage of full power, for a gentler juice stream.
+// Applied as PWM duty on the TB6612FNG's PWM input. 100% = the original
+// full-on behavior. Below about 10% the motor may not turn at all.
+struct PumpSpeed {
+  static constexpr uint8_t minPercent = 10;
+  static constexpr uint8_t maxPercent = 100;
+  static bool valid(uint8_t percent) { return percent >= minPercent && percent <= maxPercent; }
+  // 8-bit analogWrite value for a percentage (rounded).
+  static uint8_t duty(uint8_t percent) { return (uint8_t)((percent * 255u + 50u) / 100u); }
+};

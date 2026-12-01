@@ -4,6 +4,11 @@
 #include <cstdio>
 #include <initializer_list>
 int main() {
+  // Speed: 10-100% only; duty maps 100% to full 255 and rounds sensibly.
+  assert(!PumpSpeed::valid(0) && !PumpSpeed::valid(9) && PumpSpeed::valid(10));
+  assert(PumpSpeed::valid(100) && !PumpSpeed::valid(101) && !PumpSpeed::valid(255));
+  assert(PumpSpeed::duty(100) == 255 && PumpSpeed::duty(50) == 128 && PumpSpeed::duty(10) == 26);
+  for (int pct = 10; pct < 100; ++pct) assert(PumpSpeed::duty(pct) < PumpSpeed::duty(pct + 1));
   PumpControl p;
   assert(!p.running && !p.expired(0));
   assert(p.start(100, true));

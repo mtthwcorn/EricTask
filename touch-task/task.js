@@ -44,6 +44,12 @@
 //   (2) if the monkey earns a reward while a button dose is running, waits for
 //   the pump to finish and then gives the earned reward, instead of stopping.
 //
+// PUMP SPEED (Eric Pump v4 firmware): the tablet sets the motor's power in
+// percent ([6, percent] command, read back from …a104…) for a gentler stream.
+// The Arduino resets it to 100% on every connect, so the tablet sends it again
+// after each (re)connection and checks it before every reward. Each reward's
+// run time is stretched by 100/percent so the estimated mL stays the same.
+//
 // ABOUT THE TWO CLOCKS (why every record has both):
 //
 //   Date.now()        "wall clock": milliseconds since 1 Jan 1970 (UTC).
@@ -75,7 +81,7 @@
 // =============================================================================
 
 import { PumpLink } from './ble.mjs';
-import { PUMP_ML_PER_MINUTE, rewardPlan, PulseRunner } from './rewards.mjs';
+import { PUMP_ML_PER_MINUTE, PUMP_ML_PER_SECOND, rewardPlan, PulseRunner } from './rewards.mjs';
 
 // ---------- Grab the page elements we need (defined in index.html) ----------
 const $ = (id) => document.getElementById(id);
@@ -118,6 +124,8 @@ const els = {
   disconnectBtn: $('disconnect-btn'),
   pumpLabel: $('pump-label'),
   rewardMl: $('reward-ml'),
+  pumpSpeed: $('pump-speed'),
+  speedNote: $('speed-note'),
   dosePreview: $('dose-preview'),
   giveRewardBtn: $('give-reward-btn'),
   stopPumpBtn: $('stop-pump-btn'),
@@ -174,6 +182,12 @@ let buttonDoseMs = null;   // dose saved on the Arduino for its button (0 = off,
 const BUTTON_SETTINGS_UUID = '3e61a103-27c5-4b4a-a89d-72b7b1478420';
 const PUMP_SERVICE_UUID = '3e61a100-27c5-4b4a-a89d-72b7b1478420';
 
+// Pump speed (Eric Pump v4 firmware): characteristic …a104… = current percent.
+const PUMP_SPEED_UUID = '3e61a104-27c5-4b4a-a89d-72b7b1478420';
+const PUMP_SPEED_KEY = 'nhp-touch-task-pump-speed';
+let speedSupported = null; // null = unknown/not connected, false = older firmware
+let deviceSpeedPct = null; // the speed the Arduino last reported
+
 function newCounts() {
   return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, saveErrors: 0 };
 }
@@ -212,7 +226,8 @@ function logEvent(type, detail) {
     const ml = localStorage.getItem(REWARD_ML_KEY);
     els.rewardMl.value = ml !== null ? ml : CONFIG.defaultRewardMl;
     els.taskMode.value = localStorage.getItem(TASK_MODE_KEY) || CONFIG.defaultTaskMode;
-  } catch (e) { els.rewardMl.value = CONFIG.defaultRewardMl; els.taskMode.value = CONFIG.defaultTaskMode; }
+    els.pumpSpeed.value = localStorage.getItem(PUMP_SPEED_KEY) || CONFIG.defaultPumpSpeedPct;
+  } catch (e) { els.rewardMl.value = CONFIG.defaultRewardMl; els.taskMode.value = CONFIG.defaultTaskMode; els.pumpSpeed.value = CONFIG.defaultPumpSpeedPct; }
   if (!els.taskMode.value) els.taskMode.value = 'anywhere';
   els.taskMode.addEventListener('change', () => {
     try { localStorage.setItem(TASK_MODE_KEY, els.taskMode.value); } catch (e) { /* ignore */ }
@@ -347,6 +362,7 @@ async function startSession(rewardMode) {
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
     buttonDoseMs,                       // dose saved for the Arduino's physical button
+    pumpSpeedPct: speedSupported ? deviceSpeedPct : 100, // at start (per-trial value too)
     pumpMlPerMinute: PUMP_ML_PER_MINUTE,
     startWallMs: wall,
     startPerfMs: perf,
@@ -493,6 +509,7 @@ function showDot() {
     rewardEstimatedMl: null,           // run time x 90 mL/min (an estimate)
     rewardStatus: null,                // 'delivered', 'practice', or 'failed: ...'
     rewardDonePerfMs: null,            // when the Arduino confirmed the stop
+    pumpSpeedPct: null,                // pump speed (%) used for this reward
     rewardWaitMs: null,                // time spent waiting for a running button /
                                        // manual dose to finish before this reward
     trialEndWallMs: null,
@@ -604,8 +621,61 @@ function pumpReady() {
 function juiceProblem() {
   if (!pumpReady()) return link.phase === 'running' || runner.busy
     ? 'Wait for the pump to stop.' : 'Connect the pump first.';
-  try { rewardPlan(Number(els.rewardMl.value)); } catch (e) { return e.message; }
+  if (desiredSpeedPct() === null) return 'Pump speed: enter a whole number from 10 to 100.';
+  try { pulsePlan(Number(els.rewardMl.value), previewSpeedPct()); } catch (e) { return e.message; }
   return '';
+}
+
+// ---------- Pump speed ----------
+// The speed typed in the box (10–100), or null if invalid.
+function desiredSpeedPct() {
+  const v = els.pumpSpeed.value === '' ? NaN : Number(els.pumpSpeed.value);
+  return Number.isInteger(v) && v >= 10 && v <= 100 ? v : null;
+}
+// The speed rewards will actually run at: what the Arduino reports, or full
+// speed if it has older firmware without speed control.
+function rewardSpeedPct() { return speedSupported ? (deviceSpeedPct || 100) : 100; }
+// For previews: the typed speed, unless the Arduino can't do speed control.
+function previewSpeedPct() { return speedSupported === false ? 100 : (desiredSpeedPct() || 100); }
+
+// mL -> pump run time at a given speed. rewardPlan() (shared with Block Fit)
+// checks the mL limits and gives the full-speed time; at lower speed the
+// pump runs proportionally longer so about the same mL comes out, gently.
+function pulsePlan(ml, speedPct) {
+  const plan = rewardPlan(ml);
+  const durationMs = Math.round(plan.durationMs * 100 / speedPct);
+  if (durationMs > 60000) throw new Error(`At ${speedPct}% speed, ${ml} mL needs over 60 s. Lower the mL or raise the speed.`);
+  return { requestedMl: plan.requestedMl, durationMs, seconds: durationMs / 1000, speedPct,
+    estimatedMl: (durationMs / 1000) * PUMP_ML_PER_SECOND * speedPct / 100 };
+}
+
+// Send the typed speed to the Arduino and read back what it accepted.
+// Older firmware has no speed characteristic: then nothing is sent.
+async function applySpeed() {
+  if (!link.device?.gatt.connected || ['offline', 'connecting'].includes(link.phase)) return;
+  const want = desiredSpeedPct();
+  if (want === null) return;
+  try {
+    const value = await link.enqueue(async () => {
+      const service = await link.device.gatt.getPrimaryService(PUMP_SERVICE_UUID);
+      const characteristic = await service.getCharacteristic(PUMP_SPEED_UUID); // throws on older firmware
+      await link.command.writeValueWithResponse(Uint8Array.of(6, want));
+      return characteristic.readValue();
+    });
+    const before = deviceSpeedPct;
+    speedSupported = true;
+    deviceSpeedPct = value.getUint8(0);
+    if (deviceSpeedPct !== before) logEvent('pumpSpeedSet', `${deviceSpeedPct}%` + (deviceSpeedPct !== want ? ` (asked for ${want}%)` : ''));
+  } catch (e) {
+    if (e.name === 'NotFoundError') { speedSupported = false; deviceSpeedPct = null; }
+    else logEvent('pumpSpeedFailed', e.message || String(e));
+  }
+  refreshPump();
+}
+// Before each reward: make sure the Arduino is at the typed speed (it resets
+// to 100% on every reconnect). Does nothing if it already is.
+async function ensureSpeed() {
+  if (speedSupported !== false && desiredSpeedPct() !== null && deviceSpeedPct !== desiredSpeedPct()) await applySpeed();
 }
 
 // Give juice for one hit, then start the next trial only once the pump has
@@ -619,7 +689,14 @@ async function deliverJuice(t) {
 
   let plan;
   try {
-    plan = rewardPlan(ml); // throws if the amount is empty or outside 0.15–90 mL
+    await ensureSpeed();
+    if (token !== runToken) { // paused while setting the speed: record it, give nothing
+      t.rewardStatus = 'failed: task paused before the reward started';
+      saveTrial(t);
+      return;
+    }
+    // throws if the amount is empty, outside 0.15–90 mL, or too long at this speed
+    plan = pulsePlan(ml, rewardSpeedPct());
   } catch (err) {
     t.rewardStatus = 'failed: ' + err.message;
     counts.rewardFailures++;
@@ -628,7 +705,8 @@ async function deliverJuice(t) {
     return;
   }
   t.rewardDurationMs = plan.durationMs;
-  t.rewardEstimatedMl = plan.volume;
+  t.rewardEstimatedMl = plan.estimatedMl;
+  t.pumpSpeedPct = plan.speedPct;
 
   const firstSave = saveTrial(t); // save now, in case the battery dies mid-reward
   try {
@@ -638,7 +716,7 @@ async function deliverJuice(t) {
     await waitForPumpFree();
     t.rewardWaitMs = performance.now() - waitStart;
     if (token !== runToken) throw new Error('Task paused before the reward started.');
-    await runner.pulse(plan.durationMs / 1000);
+    await runner.pulse(plan.seconds);
     t.rewardStatus = 'delivered';
     t.rewardDonePerfMs = performance.now();
     counts.rewardsDelivered++;
@@ -747,6 +825,15 @@ els.rewardMl.addEventListener('input', () => {
   refreshPump();
 });
 
+els.pumpSpeed.addEventListener('input', refreshPump);
+els.pumpSpeed.addEventListener('change', () => {
+  if (desiredSpeedPct() !== null) {
+    try { localStorage.setItem(PUMP_SPEED_KEY, els.pumpSpeed.value); } catch (e) { /* ignore */ }
+    applySpeed(); // takes effect from the next reward
+  }
+  refreshPump();
+});
+
 // Hand reward: one pulse of the current amount (also handy for priming the line).
 els.giveRewardBtn.addEventListener('click', () => giveManualReward('panel button'));
 
@@ -771,16 +858,16 @@ async function giveManualReward(source) {
     return;
   }
   let plan;
-  try { plan = rewardPlan(Number(els.rewardMl.value)); }
+  try { await ensureSpeed(); plan = pulsePlan(Number(els.rewardMl.value), rewardSpeedPct()); }
   catch (e) { logEvent('manualRewardSkipped', `${source}: ${e.message}`); note(e.message); return; }
 
   let status = 'delivered';
-  manualPulse = runner.pulse(plan.durationMs / 1000).catch((e) => { status = 'failed: ' + e.message; });
+  manualPulse = runner.pulse(plan.seconds).catch((e) => { status = 'failed: ' + e.message; });
   refreshPump();
   await manualPulse;
   manualPulse = null;
   if (status === 'delivered') counts.manualRewards++;
-  logEvent('manualReward', `${source}: ${plan.requestedMl} mL, ${plan.durationMs} ms, ${status}`);
+  logEvent('manualReward', `${source}: ${plan.requestedMl} mL, ${plan.durationMs} ms at ${plan.speedPct}% speed, ${status}`);
   note(status === 'delivered' ? `Manual reward delivered (${source}).` : 'Manual reward ' + status);
   refreshPump();
 }
@@ -792,6 +879,7 @@ link.addEventListener('change', () => {
     logEvent('pumpConnected', link.device?.name || '');
     rememberedDevice = link.device;
     readButtonDose();
+    applySpeed(); // the Arduino resets to 100% on every connect
     if (autoRecovering) finishAutoRecovery();
   }
   // The pump started without the tablet asking: the Arduino's physical button.
@@ -803,10 +891,11 @@ link.addEventListener('change', () => {
     const ms = performance.now() - physicalStartPerf;
     physicalStartPerf = null;
     counts.physicalRewards++;
-    logEvent('physicalButtonReward', `ran ~${Math.round(ms)} ms, ~${(ms * PUMP_ML_PER_MINUTE / 60000).toFixed(2)} mL estimated` +
+    const pct = rewardSpeedPct();
+    logEvent('physicalButtonReward', `ran ~${Math.round(ms)} ms at ${pct}% speed, ~${(ms * PUMP_ML_PER_MINUTE / 60000 * pct / 100).toFixed(2)} mL estimated` +
       (phase === 'offline' ? ' (pump disconnected during it)' : ''));
   }
-  if (phase === 'offline') buttonDoseMs = null;
+  if (phase === 'offline') { buttonDoseMs = null; speedSupported = null; deviceSpeedPct = null; }
   // A failed automatic reconnection attempt isn't a new disconnect: the next
   // attempt follows in a few seconds, so don't log each one.
   if (phase === 'offline' && lastPumpPhase !== 'offline' && !(autoRecovering && lastPumpPhase === 'connecting')) {
@@ -837,12 +926,18 @@ function refreshPump() {
 
   let planOK = false;
   try {
-    const plan = rewardPlan(Number(els.rewardMl.value));
-    planOK = els.rewardMl.value !== '';
-    els.dosePreview.textContent = `= ${(plan.durationMs / 1000).toFixed(3)} s pump run at ${PUMP_ML_PER_MINUTE} mL/min (estimate)`;
+    const plan = pulsePlan(Number(els.rewardMl.value), previewSpeedPct());
+    planOK = els.rewardMl.value !== '' && desiredSpeedPct() !== null;
+    els.dosePreview.textContent = `= ${plan.seconds.toFixed(2)} s pump run at ${plan.speedPct === 100 ? 'full speed' : plan.speedPct + '% speed'}` +
+      ` (estimate; ${PUMP_ML_PER_MINUTE} mL/min at full speed)`;
   } catch (e) {
     els.dosePreview.textContent = e.message;
   }
+  els.speedNote.textContent = desiredSpeedPct() === null ? 'Enter a whole number from 10 to 100.'
+    : !connected || speedSupported === null ? (desiredSpeedPct() < 100 ? 'Lower = gentler, longer stream. Sent when the pump connects.' : '')
+    : speedSupported === false ? 'Speed control not available on this Arduino: upload the v4 firmware. Running at full speed.'
+    : deviceSpeedPct === desiredSpeedPct() ? `Arduino set to ${deviceSpeedPct}%.`
+    : `Arduino at ${deviceSpeedPct}%; sending ${desiredSpeedPct()}%…`;
   // Manual reward only while no trial is running (the task is paused, or no session).
   const taskIdle = !session || state === 'paused';
   els.giveRewardBtn.disabled = !pumpReady() || !planOK || !taskIdle;

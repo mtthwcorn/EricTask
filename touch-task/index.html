@@ -100,6 +100,11 @@
     <input id="reward-ml" type="number" min="0.15" max="90" step="any" inputmode="decimal" placeholder="mL">
     <span id="dose-preview" class="hint"></span>
     <div>
+      <label for="pump-speed">Pump speed (%)</label>
+      <input id="pump-speed" type="number" min="10" max="100" step="5" inputmode="numeric">
+      <span id="speed-note" class="hint"></span>
+    </div>
+    <div>
       <button id="give-reward-btn">Give one reward now</button>
       <button id="stop-pump-btn" class="danger">Stop pump</button>
     </div>
