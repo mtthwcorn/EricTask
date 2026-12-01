@@ -28,11 +28,21 @@
 //
 //   Safety rules, also matching Block Fit:
 //   - Connecting never starts the motor.
-//   - If a reward can't be delivered (pump lost, stopped early, bad amount),
-//     the task STOPS on a black screen and waits for the experimenter. It never
-//     keeps running trials without juice, and a missed reward is never replayed.
+//   - A missed reward is never replayed.
+//   - The task never keeps running trials while the pump is disconnected: it
+//     goes to a black screen. With CONFIG.autoRecover on (unattended running)
+//     it then reconnects to the same pump by itself and resumes; a reward that
+//     fails while the pump stays connected is logged and the task continues.
+//     With autoRecover off, it waits for the experimenter instead.
 //   - Opening the panel, or the app going to the background, stops the pump.
 //   - The Arduino also stops by itself if the tablet's heartbeat goes quiet.
+//
+// PHYSICAL JUICE BUTTON (Eric Pump v3 firmware, see firmware/README.md):
+//   A button wired to the Arduino gives the dose saved ON THE ARDUINO, with or
+//   without the tablet. The tablet can't trigger or block it, but it sees the
+//   pump start and stop, so it (1) logs every button dose as an event, and
+//   (2) if the monkey earns a reward while a button dose is running, waits for
+//   the pump to finish and then gives the earned reward, instead of stopping.
 //
 // ABOUT THE TWO CLOCKS (why every record has both):
 //
@@ -109,6 +119,7 @@ const els = {
   giveRewardBtn: $('give-reward-btn'),
   stopPumpBtn: $('stop-pump-btn'),
   pumpNote: $('pump-note'),
+  buttonDose: $('button-dose'),
   manualKeys: $('manual-keys'),
   lastKey: $('last-key'),
 };
@@ -117,7 +128,19 @@ const els = {
 // PumpLink handles the Bluetooth connection and commands; PulseRunner runs one
 // timed pulse and only reports success once the Arduino confirms it started
 // AND stopped after the full duration.
-const link = new PumpLink();
+// For automatic reconnection: once a pump has been chosen in Chrome's
+// Bluetooth list, the tablet may reconnect to that same pump without asking
+// again. PumpLink asks `bluetooth.requestDevice` for a pump; while
+// reconnecting automatically, we hand it the remembered pump instead of
+// showing the list. (ble.mjs itself stays identical to Block Fit's.)
+let rememberedDevice = null;
+let reconnectingAutomatically = false;
+const bluetoothForPump = navigator.bluetooth ? {
+  requestDevice: (options) => (reconnectingAutomatically && rememberedDevice)
+    ? Promise.resolve(rememberedDevice)
+    : navigator.bluetooth.requestDevice(options),
+} : undefined;
+const link = new PumpLink(bluetoothForPump);
 const runner = new PulseRunner(link);
 const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
@@ -138,9 +161,17 @@ let wakeLock = null;       // keeps the screen from turning off
 let clockTimer = null;     // updates the live clock in the panel
 let lastPumpPhase = 'offline';
 let manualPulse = null;    // a manual reward in progress (a Promise), or null
+let physicalStartPerf = null; // when a physical-button dose started, or null
+let buttonDoseMs = null;   // dose saved on the Arduino for its button (0 = off,
+                           // null = unknown / older firmware without the button)
+
+// The Arduino's button-settings characteristic (Eric Pump v3 firmware):
+// byte 0 = protocol version 1, bytes 1-4 = saved button dose in ms (0 = disabled).
+const BUTTON_SETTINGS_UUID = '3e61a103-27c5-4b4a-a89d-72b7b1478420';
+const PUMP_SERVICE_UUID = '3e61a100-27c5-4b4a-a89d-72b7b1478420';
 
 function newCounts() {
-  return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, saveErrors: 0 };
+  return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, saveErrors: 0 };
 }
 
 // "20261110T140322" style compact time for IDs
@@ -262,6 +293,7 @@ async function startSession(rewardMode) {
     taskMode: els.taskMode.value,       // 'anywhere' or 'dot'
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
+    buttonDoseMs,                       // dose saved for the Arduino's physical button
     pumpMlPerMinute: PUMP_ML_PER_MINUTE,
     startWallMs: wall,
     startPerfMs: perf,
@@ -408,6 +440,8 @@ function showDot() {
     rewardEstimatedMl: null,           // run time x 90 mL/min (an estimate)
     rewardStatus: null,                // 'delivered', 'practice', or 'failed: ...'
     rewardDonePerfMs: null,            // when the Arduino confirmed the stop
+    rewardWaitMs: null,                // time spent waiting for a running button /
+                                       // manual dose to finish before this reward
     trialEndWallMs: null,
     trialEndPerfMs: null,
     exported: 0,
@@ -545,9 +579,11 @@ async function deliverJuice(t) {
 
   const firstSave = saveTrial(t); // save now, in case the battery dies mid-reward
   try {
-    // If a manual (button) reward is running, let it finish first; the pump
-    // runs one reward at a time.
-    if (manualPulse) await manualPulse;
+    // If a manual reward or a physical-button dose is running, let it finish
+    // first: the pump runs one reward at a time.
+    const waitStart = performance.now();
+    await waitForPumpFree();
+    t.rewardWaitMs = performance.now() - waitStart;
     if (token !== runToken) throw new Error('Task paused before the reward started.');
     await runner.pulse(plan.durationMs / 1000);
     t.rewardStatus = 'delivered';
@@ -561,8 +597,54 @@ async function deliverJuice(t) {
   await saveTrial(t); // update the same record with the reward result
 
   if (token !== runToken) return; // the task was paused during the reward
-  if (t.rewardStatus === 'delivered') scheduleNextTrial(0);
-  else haltTask('Reward failed: ' + t.rewardStatus.slice(8));
+  if (t.rewardStatus === 'delivered') {
+    scheduleNextTrial(0);
+  } else if (CONFIG.autoRecover && link.phase !== 'offline') {
+    // Unattended: log it, make sure the pump is stopped, and carry on after
+    // the usual interval. (If the pump disconnected instead, the disconnect
+    // handler has already paused the task and started reconnecting.)
+    logEvent('rewardFailedContinuing', t.rewardStatus);
+    stopPumpQuietly();
+    scheduleNextTrial(session.taskMode === 'anywhere' ? 0 : CONFIG.errorPenaltyMs);
+  } else {
+    haltTask('Reward failed: ' + t.rewardStatus.slice(8));
+  }
+}
+
+// Resolves once no other dose is running (manual reward from the panel or keys,
+// or the Arduino's physical button). Rejects if the pump disconnects, or if it
+// stays busy longer than the longest possible dose (60 s) plus a margin.
+async function waitForPumpFree() {
+  if (manualPulse) await manualPulse;
+  if (pumpReady()) return;
+  await new Promise((resolve, reject) => {
+    const done = (fn, arg) => { link.removeEventListener('change', check); clearTimeout(timer); fn(arg); };
+    const check = () => {
+      if (link.phase === 'offline') done(reject, new Error(link.message || 'Pump disconnected.'));
+      else if (pumpReady()) done(resolve);
+    };
+    const timer = setTimeout(() => done(reject, new Error('The pump stayed busy too long.')), 65000);
+    link.addEventListener('change', check);
+    check();
+  });
+}
+
+// Read the dose saved for the Arduino's physical button, right after connecting.
+// Older firmware has no button: that's fine, the task works the same without it.
+async function readButtonDose() {
+  try {
+    const value = await link.enqueue(async () => {
+      const service = await link.device.gatt.getPrimaryService(PUMP_SERVICE_UUID);
+      const characteristic = await service.getCharacteristic(BUTTON_SETTINGS_UUID);
+      return characteristic.readValue();
+    });
+    if (!value || value.byteLength !== 5 || value.getUint8(0) !== 1) throw new Error('unsupported');
+    buttonDoseMs = value.getUint32(1, true);
+    logEvent('buttonDoseRead', `${buttonDoseMs} ms (${(buttonDoseMs * PUMP_ML_PER_MINUTE / 60000).toFixed(3)} mL)`);
+  } catch (e) {
+    buttonDoseMs = null; // older firmware, or the read failed; the button may still work
+  }
+  refreshPump();
 }
 
 // Stop the pump if it is connected; never throws.
@@ -655,12 +737,30 @@ link.addEventListener('change', () => {
   const phase = link.phase;
   if (phase === 'idle' && ['offline', 'connecting', 'checking'].includes(lastPumpPhase)) {
     logEvent('pumpConnected', link.device?.name || '');
+    rememberedDevice = link.device;
+    readButtonDose();
+    if (autoRecovering) finishAutoRecovery();
   }
-  if (phase === 'offline' && lastPumpPhase !== 'offline') {
+  // The pump started without the tablet asking: the Arduino's physical button.
+  if (phase === 'running' && lastPumpPhase !== 'running' && !runner.busy && link.pending !== 'run') {
+    physicalStartPerf = performance.now();
+    logEvent('physicalButtonStart', buttonDoseMs ? `saved dose ${buttonDoseMs} ms` : '');
+  }
+  if (phase !== 'running' && physicalStartPerf !== null) {
+    const ms = performance.now() - physicalStartPerf;
+    physicalStartPerf = null;
+    counts.physicalRewards++;
+    logEvent('physicalButtonReward', `ran ~${Math.round(ms)} ms, ~${(ms * PUMP_ML_PER_MINUTE / 60000).toFixed(2)} mL estimated` +
+      (phase === 'offline' ? ' (pump disconnected during it)' : ''));
+  }
+  if (phase === 'offline') buttonDoseMs = null;
+  // A failed automatic reconnection attempt isn't a new disconnect: the next
+  // attempt follows in a few seconds, so don't log each one.
+  if (phase === 'offline' && lastPumpPhase !== 'offline' && !(autoRecovering && lastPumpPhase === 'connecting')) {
     logEvent('pumpDisconnected', link.message || '');
     // A juice session cannot continue without the pump.
     if (session && session.rewardMode === 'juice' && state !== 'paused') {
-      haltTask('Pump disconnected' + (link.message ? ': ' + link.message : '.'));
+      haltTask('Pump disconnected' + (link.message ? ': ' + link.message : '.'), true);
     }
   }
   lastPumpPhase = phase;
@@ -669,6 +769,10 @@ link.addEventListener('change', () => {
 
 function refreshPump() {
   const connected = !!link.device?.gatt.connected && !['offline', 'connecting'].includes(link.phase);
+  els.buttonDose.textContent = !connected ? ''
+    : buttonDoseMs === null ? '· Physical button: not detected (older firmware?)'
+    : buttonDoseMs === 0 ? '· Physical button: off (set a dose at /pump/#settings)'
+    : `· Physical button: ${(buttonDoseMs * PUMP_ML_PER_MINUTE / 60000).toFixed(2)} mL (${buttonDoseMs} ms), saved on Arduino`;
   els.pumpLabel.textContent =
     link.phase === 'connecting' ? 'Connecting…'
     : link.phase === 'running' ? `${link.device?.name || 'Pump'}: running`
@@ -736,11 +840,57 @@ function pauseTask() {
 // black screen with a dim note, and does NOT open the panel, so the monkey
 // can't press panel buttons. The experimenter opens the panel with the
 // corner taps, fixes the problem, and taps Resume.
-function haltTask(reason) {
+// For a lost pump with CONFIG.autoRecover on, the task instead reconnects
+// and resumes by itself (see AUTOMATIC RECOVERY below).
+function haltTask(reason, pumpLost) {
   pauseTask();
   logEvent('taskHalted', reason);
-  els.haltMsg.textContent = `Paused: ${reason} Experimenter: tap corners top-left, top-right, top-left.`;
+  const recover = pumpLost && CONFIG.autoRecover && rememberedDevice;
+  els.haltMsg.textContent = recover
+    ? `Paused: ${reason} Reconnecting to the pump automatically…`
+    : `Paused: ${reason} Experimenter: tap corners top-left, top-right, top-left.`;
   els.haltMsg.hidden = false;
+  if (recover) startAutoRecovery();
+}
+
+// =============================================================================
+// AUTOMATIC RECOVERY (CONFIG.autoRecover): reconnect to the same pump, resume
+// =============================================================================
+let autoRecovering = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+
+function startAutoRecovery() {
+  autoRecovering = true;
+  reconnectAttempts = 0;
+  clearInterval(reconnectTimer);
+  reconnectTimer = setInterval(tryAutoReconnect, CONFIG.autoReconnectEveryMs);
+  tryAutoReconnect();
+}
+function stopAutoRecovery() {
+  autoRecovering = false;
+  clearInterval(reconnectTimer);
+  reconnectTimer = null;
+}
+async function tryAutoReconnect() {
+  if (!autoRecovering || !session) { stopAutoRecovery(); return; }
+  if (link.phase !== 'offline') return; // an attempt is already under way
+  reconnectAttempts++;
+  reconnectingAutomatically = true;
+  try { await link.connect(); } finally { reconnectingAutomatically = false; }
+}
+// Called once the pump is connected again.
+function finishAutoRecovery() {
+  const attempts = reconnectAttempts;
+  stopAutoRecovery();
+  logEvent('autoReconnected', `after ${attempts} attempt(s)`);
+  // Give the connection a moment to settle, then resume if nothing else changed.
+  setTimeout(() => {
+    if (!session || state !== 'paused' || !els.admin.hidden) return;
+    if (session.rewardMode === 'juice' && juiceProblem()) return;
+    logEvent('autoResumed');
+    resumeTask();
+  }, 1000);
 }
 
 function resumeTask() {
@@ -784,6 +934,7 @@ els.endBtn.addEventListener('click', () => {
 });
 
 async function openAdmin() {
+  if (autoRecovering) { stopAutoRecovery(); logEvent('autoRecoveryStopped', 'panel opened'); }
   if (session && state !== 'paused') { pauseTask(); logEvent('taskPaused', 'panel opened'); }
   if (session) await saveSession(); // keep the session record current
   placePumpBox(els.pumpSlotAdmin);
@@ -972,7 +1123,7 @@ async function refreshAdminStatus() {
     const sessionLine = session
       ? `<b>Session:</b> ${session.sessionId} (${session.taskMode === 'anywhere' ? 'touch anywhere' : 'dot'}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
         `Trials ${trialNum}: ${c.hit} hit, ${c.miss} miss, ${c.timeout} timeout, ${c.aborted} aborted · ` +
-        `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual)` +
+        `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
         (c.rewardFailures ? ` · <span class="warn">${c.rewardFailures} reward failures</span>` : '') +
         (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
       : '<b>No session running.</b><br>';

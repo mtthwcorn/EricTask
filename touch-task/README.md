@@ -70,7 +70,8 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 ## Part 3: Daily use
 
 1. Open the app from its icon, type the **subject** name, and choose the **Task**:
-   - **Touch anywhere (green screen)**: the screen stays green the whole time, and any touch gives juice. While juice is flowing, touches are counted but not rewarded, because the pump gives one reward at a time. The next touch after the pump stops is rewarded. There are no timeouts or misses. The screen goes black only if the task stops itself, for example if the pump disconnects.
+   - **Touch anywhere (green screen)**: the screen stays green, and a touch gives juice. After each reward there is a **1-second inter-trial interval**; touches during the juice and that interval are counted but not rewarded. There are no timeouts or misses. The screen goes black only while the pump is disconnected.
+     - Change the interval with `anywhereCooldownMs` in `config.js` (for example `[1000, 2000]` for a random 1–2 s). Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
      - To bring back a black cooldown screen after each reward (green as a cue for "touch now"), set `anywhereStayGreen: false` and a cooldown such as `anywhereCooldownMs: [1000, 1500]` in `config.js`.
    - **Touch the dot**: the dot task described below.
 
@@ -85,6 +86,15 @@ The repository's `vercel.json` makes every deployment do four things, in order:
    - **Stop pump**
    - export data, log a clock check, **Resume task**, or **End session**
 
+### Physical juice button (wired to the Arduino)
+
+Matt's **Eric Pump v3** firmware adds a push button wired to the Arduino (D2 to GND). Wiring, firmware upload and dose setup are in `firmware/README.md`; set the button's dose at `https://churchland-block-fit.vercel.app/pump/#settings`.
+
+- **Pressing it during the task gives juice right away.** The Arduino handles the button itself, using the dose saved on the Arduino, not the task's **mL per hit**. It works whether or not the tablet is connected, even when the task is paused.
+- **The task waits instead of stopping.** If the monkey earns a reward while a button dose is running, the task waits for the pump to stop and then gives the earned reward. The wait is recorded in `rewardWaitMs`.
+- **Every press is logged** as events (`physicalButtonStart`, `physicalButtonReward`) with timestamps and an estimated volume. The panel shows the count, and the pump box shows the button's saved dose, read from the Arduino when you connect. If it says *not detected*, the Arduino still has older firmware.
+- **Rare case:** if the button is pressed within a few hundredths of a second of the tablet starting its own reward, the Arduino keeps only one of them. The task may then stop with "pump stopped early". Open the panel and tap **Resume task**.
+
 ### Manual juice with the volume buttons
 
 Pressing either **volume button** gives one manual reward of the current mL per hit. This works whenever the pump is connected: during a session, between sessions, or with the panel open. Holding a button down gives one reward, not many. If a reward is already running, the press is skipped rather than queued. Every press is logged in the events, and the panel shows the count of manual rewards.
@@ -95,6 +105,18 @@ Pressing either **volume button** gives one manual reward of the current mL per 
 - Or use **Give one reward now** in the panel.
 
 > ⚠️ If the monkey can reach the tablet's volume buttons, or a paired remote, it can give itself juice. Make sure they're covered or out of reach.
+
+### Unattended running (automatic recovery)
+
+With `autoRecover: true` in `config.js` (the default), pump problems don't need you:
+
+- **A reward that fails while the pump stays connected** (for example "the pump stopped early") is recorded on the trial as `failed: …` with a `rewardFailedContinuing` event, and the task carries on after the interval.
+- **If the pump disconnects,** the screen goes black and the tablet tries to reconnect to the **same pump** every 5 seconds, without opening Chrome's Bluetooth list. Once it's back, the task resumes by itself (events `autoReconnected` and `autoResumed`).
+- **Missed rewards are never replayed,** and the task never runs trials while the pump is disconnected.
+- **Opening the experimenter panel stops the automatic reconnecting,** so you're in control; tap **Resume task** when ready.
+- **Still needs you:** the app going to the background, or the reward amount being empty or invalid.
+
+Set `autoRecover: false` to have the task stop and wait for you on any pump problem.
 
 ### When the task stops itself
 
@@ -171,6 +193,7 @@ Each check stores `offsetMs`, which is tablet time minus reference time (positiv
 | `rewardEstimatedMl` | `rewardDurationMs` × 90 mL/min. This is an **estimate**, not measured flow |
 | `rewardStatus` | `delivered` (the Arduino confirmed a full run), `practice`, or `failed: <reason>` |
 | `rewardDonePerfMs` | When the Arduino confirmed the pump stopped |
+| `rewardWaitMs` | Time the reward waited for a running physical-button or manual dose to finish |
 | `trialEndWallMs`, `trialEndPerfMs` | The clock pair at the end of the trial |
 
 ### Loading in Python
