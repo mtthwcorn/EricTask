@@ -28,9 +28,12 @@
 //
 //   Safety rules, also matching Block Fit:
 //   - Connecting never starts the motor.
-//   - If a reward can't be delivered (pump lost, stopped early, bad amount),
-//     the task STOPS on a black screen and waits for the experimenter. It never
-//     keeps running trials without juice, and a missed reward is never replayed.
+//   - A missed reward is never replayed.
+//   - The task never keeps running trials while the pump is disconnected: it
+//     goes to a black screen. With CONFIG.autoRecover on (unattended running)
+//     it then reconnects to the same pump by itself and resumes; a reward that
+//     fails while the pump stays connected is logged and the task continues.
+//     With autoRecover off, it waits for the experimenter instead.
 //   - Opening the panel, or the app going to the background, stops the pump.
 //   - The Arduino also stops by itself if the tablet's heartbeat goes quiet.
 //
@@ -125,7 +128,19 @@ const els = {
 // PumpLink handles the Bluetooth connection and commands; PulseRunner runs one
 // timed pulse and only reports success once the Arduino confirms it started
 // AND stopped after the full duration.
-const link = new PumpLink();
+// For automatic reconnection: once a pump has been chosen in Chrome's
+// Bluetooth list, the tablet may reconnect to that same pump without asking
+// again. PumpLink asks `bluetooth.requestDevice` for a pump; while
+// reconnecting automatically, we hand it the remembered pump instead of
+// showing the list. (ble.mjs itself stays identical to Block Fit's.)
+let rememberedDevice = null;
+let reconnectingAutomatically = false;
+const bluetoothForPump = navigator.bluetooth ? {
+  requestDevice: (options) => (reconnectingAutomatically && rememberedDevice)
+    ? Promise.resolve(rememberedDevice)
+    : navigator.bluetooth.requestDevice(options),
+} : undefined;
+const link = new PumpLink(bluetoothForPump);
 const runner = new PulseRunner(link);
 const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
@@ -582,8 +597,18 @@ async function deliverJuice(t) {
   await saveTrial(t); // update the same record with the reward result
 
   if (token !== runToken) return; // the task was paused during the reward
-  if (t.rewardStatus === 'delivered') scheduleNextTrial(0);
-  else haltTask('Reward failed: ' + t.rewardStatus.slice(8));
+  if (t.rewardStatus === 'delivered') {
+    scheduleNextTrial(0);
+  } else if (CONFIG.autoRecover && link.phase !== 'offline') {
+    // Unattended: log it, make sure the pump is stopped, and carry on after
+    // the usual interval. (If the pump disconnected instead, the disconnect
+    // handler has already paused the task and started reconnecting.)
+    logEvent('rewardFailedContinuing', t.rewardStatus);
+    stopPumpQuietly();
+    scheduleNextTrial(session.taskMode === 'anywhere' ? 0 : CONFIG.errorPenaltyMs);
+  } else {
+    haltTask('Reward failed: ' + t.rewardStatus.slice(8));
+  }
 }
 
 // Resolves once no other dose is running (manual reward from the panel or keys,
@@ -712,7 +737,9 @@ link.addEventListener('change', () => {
   const phase = link.phase;
   if (phase === 'idle' && ['offline', 'connecting', 'checking'].includes(lastPumpPhase)) {
     logEvent('pumpConnected', link.device?.name || '');
+    rememberedDevice = link.device;
     readButtonDose();
+    if (autoRecovering) finishAutoRecovery();
   }
   // The pump started without the tablet asking: the Arduino's physical button.
   if (phase === 'running' && lastPumpPhase !== 'running' && !runner.busy && link.pending !== 'run') {
@@ -727,11 +754,13 @@ link.addEventListener('change', () => {
       (phase === 'offline' ? ' (pump disconnected during it)' : ''));
   }
   if (phase === 'offline') buttonDoseMs = null;
-  if (phase === 'offline' && lastPumpPhase !== 'offline') {
+  // A failed automatic reconnection attempt isn't a new disconnect: the next
+  // attempt follows in a few seconds, so don't log each one.
+  if (phase === 'offline' && lastPumpPhase !== 'offline' && !(autoRecovering && lastPumpPhase === 'connecting')) {
     logEvent('pumpDisconnected', link.message || '');
     // A juice session cannot continue without the pump.
     if (session && session.rewardMode === 'juice' && state !== 'paused') {
-      haltTask('Pump disconnected' + (link.message ? ': ' + link.message : '.'));
+      haltTask('Pump disconnected' + (link.message ? ': ' + link.message : '.'), true);
     }
   }
   lastPumpPhase = phase;
@@ -811,11 +840,57 @@ function pauseTask() {
 // black screen with a dim note, and does NOT open the panel, so the monkey
 // can't press panel buttons. The experimenter opens the panel with the
 // corner taps, fixes the problem, and taps Resume.
-function haltTask(reason) {
+// For a lost pump with CONFIG.autoRecover on, the task instead reconnects
+// and resumes by itself (see AUTOMATIC RECOVERY below).
+function haltTask(reason, pumpLost) {
   pauseTask();
   logEvent('taskHalted', reason);
-  els.haltMsg.textContent = `Paused: ${reason} Experimenter: tap corners top-left, top-right, top-left.`;
+  const recover = pumpLost && CONFIG.autoRecover && rememberedDevice;
+  els.haltMsg.textContent = recover
+    ? `Paused: ${reason} Reconnecting to the pump automatically…`
+    : `Paused: ${reason} Experimenter: tap corners top-left, top-right, top-left.`;
   els.haltMsg.hidden = false;
+  if (recover) startAutoRecovery();
+}
+
+// =============================================================================
+// AUTOMATIC RECOVERY (CONFIG.autoRecover): reconnect to the same pump, resume
+// =============================================================================
+let autoRecovering = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+
+function startAutoRecovery() {
+  autoRecovering = true;
+  reconnectAttempts = 0;
+  clearInterval(reconnectTimer);
+  reconnectTimer = setInterval(tryAutoReconnect, CONFIG.autoReconnectEveryMs);
+  tryAutoReconnect();
+}
+function stopAutoRecovery() {
+  autoRecovering = false;
+  clearInterval(reconnectTimer);
+  reconnectTimer = null;
+}
+async function tryAutoReconnect() {
+  if (!autoRecovering || !session) { stopAutoRecovery(); return; }
+  if (link.phase !== 'offline') return; // an attempt is already under way
+  reconnectAttempts++;
+  reconnectingAutomatically = true;
+  try { await link.connect(); } finally { reconnectingAutomatically = false; }
+}
+// Called once the pump is connected again.
+function finishAutoRecovery() {
+  const attempts = reconnectAttempts;
+  stopAutoRecovery();
+  logEvent('autoReconnected', `after ${attempts} attempt(s)`);
+  // Give the connection a moment to settle, then resume if nothing else changed.
+  setTimeout(() => {
+    if (!session || state !== 'paused' || !els.admin.hidden) return;
+    if (session.rewardMode === 'juice' && juiceProblem()) return;
+    logEvent('autoResumed');
+    resumeTask();
+  }, 1000);
 }
 
 function resumeTask() {
@@ -859,6 +934,7 @@ els.endBtn.addEventListener('click', () => {
 });
 
 async function openAdmin() {
+  if (autoRecovering) { stopAutoRecovery(); logEvent('autoRecoveryStopped', 'panel opened'); }
   if (session && state !== 'paused') { pauseTask(); logEvent('taskPaused', 'panel opened'); }
   if (session) await saveSession(); // keep the session record current
   placePumpBox(els.pumpSlotAdmin);

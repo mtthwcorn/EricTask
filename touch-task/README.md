@@ -70,7 +70,8 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 ## Part 3: Daily use
 
 1. Open the app from its icon, type the **subject** name, and choose the **Task**:
-   - **Touch anywhere (green screen)**: the screen stays green the whole time, and any touch gives juice. While juice is flowing, touches are counted but not rewarded, because the pump gives one reward at a time. The next touch after the pump stops is rewarded. There are no timeouts or misses. The screen goes black only if the task stops itself, for example if the pump disconnects.
+   - **Touch anywhere (green screen)**: the screen stays green, and a touch gives juice. After each reward there is a **1-second inter-trial interval**; touches during the juice and that interval are counted but not rewarded. There are no timeouts or misses. The screen goes black only while the pump is disconnected.
+     - Change the interval with `anywhereCooldownMs` in `config.js` (for example `[1000, 2000]` for a random 1–2 s). Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
      - To bring back a black cooldown screen after each reward (green as a cue for "touch now"), set `anywhereStayGreen: false` and a cooldown such as `anywhereCooldownMs: [1000, 1500]` in `config.js`.
    - **Touch the dot**: the dot task described below.
 
@@ -104,6 +105,18 @@ Pressing either **volume button** gives one manual reward of the current mL per 
 - Or use **Give one reward now** in the panel.
 
 > ⚠️ If the monkey can reach the tablet's volume buttons, or a paired remote, it can give itself juice. Make sure they're covered or out of reach.
+
+### Unattended running (automatic recovery)
+
+With `autoRecover: true` in `config.js` (the default), pump problems don't need you:
+
+- **A reward that fails while the pump stays connected** (for example "the pump stopped early") is recorded on the trial as `failed: …` with a `rewardFailedContinuing` event, and the task carries on after the interval.
+- **If the pump disconnects,** the screen goes black and the tablet tries to reconnect to the **same pump** every 5 seconds, without opening Chrome's Bluetooth list. Once it's back, the task resumes by itself (events `autoReconnected` and `autoResumed`).
+- **Missed rewards are never replayed,** and the task never runs trials while the pump is disconnected.
+- **Opening the experimenter panel stops the automatic reconnecting,** so you're in control; tap **Resume task** when ready.
+- **Still needs you:** the app going to the background, or the reward amount being empty or invalid.
+
+Set `autoRecover: false` to have the task stop and wait for you on any pump problem.
 
 ### When the task stops itself
 

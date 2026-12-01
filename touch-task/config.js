@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.4.0',
+  appVersion: '0.5.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -37,12 +37,12 @@ const CONFIG = {
   //         cooldown below, as a cue that green = touch now.
   anywhereStayGreen: true,
 
-  // Extra wait after each juice delivery before the next touch is rewarded,
-  // drawn uniformly between the two values. [0, 0] = no wait: the next touch
-  // is rewarded as soon as the pump has stopped.
-  // Touches while juice is still flowing are counted (itiTouchesBefore) but
-  // not rewarded, because the pump runs one reward at a time with no queue.
-  anywhereCooldownMs: [0, 0],
+  // Inter-trial interval: wait after each juice delivery before the next touch
+  // is rewarded, drawn uniformly between the two values (ms). Touches during
+  // the juice and this interval are counted (itiTouchesBefore) but not
+  // rewarded. [0, 0] = no wait, but rapid back-to-back rewards make Bluetooth
+  // reward failures more likely, so keep at least ~1000 ms.
+  anywhereCooldownMs: [1000, 1000],
   // If true, touching during the cooldown restarts it.
   anywhereTouchRestartsCooldown: false,
   // The green screen waits as long as needed: there is no timeout in this task.
@@ -66,6 +66,19 @@ const CONFIG = {
   // clear of the invisible corner zones used to open the experimenter panel
   // (those zones are 100 px squares, so keep this bigger than 100 + dotRadius).
   edgeMarginPx: 180,
+
+  // ---------------- Unattended running ----------------
+  // true  = the task recovers from pump problems by itself:
+  //   - a reward that fails while the pump stays connected is logged
+  //     (rewardStatus 'failed: ...') and the task simply continues;
+  //   - if the pump disconnects, the screen goes black, the tablet tries to
+  //     reconnect to the same pump every autoReconnectEveryMs, and the task
+  //     resumes by itself once it's back. Missed rewards are never replayed.
+  //   Opening the experimenter panel hands control back to you (no
+  //   automatic resume until you tap Resume).
+  // false = the task stops and waits for the experimenter on any pump problem.
+  autoRecover: true,
+  autoReconnectEveryMs: 5000,
 
   // ---------------- Trial timing ----------------
   responseWindowMs: 5000,   // how long the dot stays up before a "timeout"
