@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.5.1',
+  appVersion: '0.5.2',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -38,6 +38,9 @@ const CONFIG = {
   anywhereStayGreen: false,
 
   // Inter-trial interval: wait after each juice delivery before the next touch
+  // (DEFAULT ONLY: the interval can be set on the start screen; that value is
+  // remembered on the tablet, separately for each task, and saved with each
+  // session as itiMs.)
   // is rewarded, drawn uniformly between the two values (ms). Touches during
   // the juice and this interval are counted (itiTouchesBefore) but not
   // rewarded. [0, 0] = no wait, but rapid back-to-back rewards make Bluetooth
@@ -82,7 +85,8 @@ const CONFIG = {
 
   // ---------------- Trial timing ----------------
   responseWindowMs: 5000,   // how long the dot stays up before a "timeout"
-  itiMs: [1000, 2000],      // inter-trial interval, drawn uniformly between
+  itiMs: [1000, 2000],      // default inter-trial interval (set on the start
+                            // screen; this is only the first-time value), drawn uniformly between
                             // these two values (min, max)
   errorPenaltyMs: 1500,     // extra delay added after a miss or a timeout
 

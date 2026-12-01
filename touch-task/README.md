@@ -72,7 +72,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 1. Open the app from its icon, type the **subject** name, and choose the **Task**:
    - **Touch anywhere (green screen)**: the screen is green, and a touch gives juice. The screen then goes **black** during the juice and a **1-second inter-trial interval**, and turns green again when the next touch will be rewarded. Touches while it's black are counted but not rewarded. There are no timeouts or misses.
      - To keep the screen green during the interval instead, set `anywhereStayGreen: true` in `config.js`.
-     - Change the interval with `anywhereCooldownMs` in `config.js` (for example `[1000, 2000]` for a random 1–2 s). Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
+     - **Set the interval on the start screen** under **Inter-trial interval (seconds)**: type the same number twice for a fixed interval (for example 1 to 1), or two numbers for a random interval between them (for example 1 to 3). Each task remembers its own value on the tablet, and each session saves the interval it used (`itiMs`). Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
      - To bring back a black cooldown screen after each reward (green as a cue for "touch now"), set `anywhereStayGreen: false` and a cooldown such as `anywhereCooldownMs: [1000, 1500]` in `config.js`.
    - **Touch the dot**: the dot task described below.
 
