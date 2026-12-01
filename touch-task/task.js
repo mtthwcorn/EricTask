@@ -83,6 +83,9 @@ const els = {
   startScreen: $('start-screen'),
   subjectInput: $('subject-input'),
   taskMode: $('task-mode'),
+  itiMin: $('iti-min'),
+  itiMax: $('iti-max'),
+  itiNote: $('iti-note'),
   startJuiceBtn: $('start-juice-btn'),
   startPracticeBtn: $('start-practice-btn'),
   startMsg: $('start-msg'),
@@ -144,6 +147,7 @@ const link = new PumpLink(bluetoothForPump);
 const runner = new PulseRunner(link);
 const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
+const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
 
 // ---------- Task state ----------
 let session = null;        // the current session record (null = no session)
@@ -212,7 +216,10 @@ function logEvent(type, detail) {
   if (!els.taskMode.value) els.taskMode.value = 'anywhere';
   els.taskMode.addEventListener('change', () => {
     try { localStorage.setItem(TASK_MODE_KEY, els.taskMode.value); } catch (e) { /* ignore */ }
+    loadItiFields(); // each task remembers its own interval
   });
+  loadItiFields();
+  for (const el of [els.itiMin, els.itiMax]) el.addEventListener('input', saveItiFields);
 
   // Web Bluetooth only exists in Chrome (Android/desktop) on an https page.
   if (!window.isSecureContext || !navigator.bluetooth) {
@@ -267,9 +274,54 @@ window.addEventListener('pagehide', () => { runner.cancel?.(); link.drop('Page c
 els.startJuiceBtn.addEventListener('click', () => startSession('juice'));
 els.startPracticeBtn.addEventListener('click', () => startSession('practice'));
 
+// ---------- Inter-trial interval (set on the start screen) ----------
+// The two boxes give the shortest and longest interval in seconds; each
+// interval is drawn uniformly between them (type the same number twice for a
+// fixed interval). The values are remembered on the tablet for each task.
+
+function defaultItiMs(mode) { return mode === 'anywhere' ? CONFIG.anywhereCooldownMs : CONFIG.itiMs; }
+
+function loadItiFields() {
+  let ms = defaultItiMs(els.taskMode.value);
+  try {
+    const saved = JSON.parse(localStorage.getItem(itiKey(els.taskMode.value)));
+    if (Array.isArray(saved) && saved.length === 2) ms = saved;
+  } catch (e) { /* use the default */ }
+  els.itiMin.value = ms[0] / 1000;
+  els.itiMax.value = ms[1] / 1000;
+  readIti();
+}
+
+function saveItiFields() {
+  const r = readIti();
+  if (r.ok) { try { localStorage.setItem(itiKey(els.taskMode.value), JSON.stringify(r.ms)); } catch (e) { /* ignore */ } }
+}
+
+// Check the two boxes. Returns { ok, ms: [min, max] in ms, message }.
+function readIti() {
+  const lo = els.itiMin.value === '' ? NaN : Number(els.itiMin.value);
+  const hi = els.itiMax.value === '' ? NaN : Number(els.itiMax.value);
+  let message = '', ok = true;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi > 60) {
+    ok = false; message = 'Enter two numbers from 0 to 60 seconds.';
+  } else if (hi < lo) {
+    ok = false; message = 'The second number must be at least the first.';
+  } else if (els.taskMode.value === 'anywhere' && lo < 1) {
+    message = 'Under 1 s makes Bluetooth reward failures more likely.';
+  } else {
+    message = lo === hi ? `Fixed ${lo} s after each trial.` : `Random ${lo}–${hi} s after each trial.`;
+  }
+  if (ok && els.taskMode.value === 'dot') message += ` Plus ${CONFIG.errorPenaltyMs / 1000} s after a miss or timeout.`;
+  els.itiNote.textContent = message;
+  return { ok, ms: ok ? [Math.round(lo * 1000), Math.round(hi * 1000)] : null, message };
+}
+
 async function startSession(rewardMode) {
   const subject = els.subjectInput.value.trim();
   if (!subject) { els.startMsg.textContent = 'Enter a subject name first.'; return; }
+  const iti = readIti();
+  if (!iti.ok) { els.startMsg.textContent = 'Inter-trial interval: ' + iti.message; return; }
+  saveItiFields();
   if (rewardMode === 'juice') {
     const problem = juiceProblem();
     if (problem) { els.startMsg.textContent = problem; return; }
@@ -291,6 +343,7 @@ async function startSession(rewardMode) {
     subject,
     appVersion: CONFIG.appVersion,
     taskMode: els.taskMode.value,       // 'anywhere' or 'dot'
+    itiMs: iti.ms,                      // inter-trial interval used [min, max] ms
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
     buttonDoseMs,                       // dose saved for the Arduino's physical button
@@ -372,7 +425,7 @@ function scheduleNextTrial(extraDelayMs) {
   clearTimeout(itiTimer);
   state = 'iti';
   setArenaColor(betweenTrialsColor());
-  const [lo, hi] = session.taskMode === 'anywhere' ? CONFIG.anywhereCooldownMs : CONFIG.itiMs;
+  const [lo, hi] = session.itiMs; // set on the start screen
   const delay = lo + Math.random() * (hi - lo) + (extraDelayMs || 0);
   itiTimer = setTimeout(showDot, delay);
 }
