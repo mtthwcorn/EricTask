@@ -13,7 +13,7 @@
 // If you ADD a new file to the app, also add it to FILES.
 // =============================================================================
 
-const CACHE_VERSION = 'v0.5.2';
+const CACHE_VERSION = 'v0.6.0';
 const CACHE_NAME = `nhp-touch-task-${CACHE_VERSION}`;
 
 const FILES = [

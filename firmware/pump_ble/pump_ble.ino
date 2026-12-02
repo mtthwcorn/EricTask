@@ -11,12 +11,20 @@ BLECharacteristic commandCharacteristic("3e61a101-27c5-4b4a-a89d-72b7b1478420", 
 BLEByteCharacteristic stateCharacteristic("3e61a102-27c5-4b4a-a89d-72b7b1478420", BLERead | BLENotify);
 // Version 1 + uint32 little-endian saved button duration; zero means disabled.
 BLECharacteristic settingsCharacteristic("3e61a103-27c5-4b4a-a89d-72b7b1478420", BLERead | BLENotify, 5, true);
+// Motor speed in percent (10-100) for the next pulse. Not saved: it resets to
+// 100% on every Bluetooth connect and disconnect, so the board's default
+// behavior (and Block Fit) is unchanged unless a page sets it.
+BLEByteCharacteristic speedCharacteristic("3e61a104-27c5-4b4a-a89d-72b7b1478420", BLERead | BLENotify);
 PumpControl pump;
 ButtonControl button;
 uint32_t buttonDurationMs = 0;
+uint8_t speedPercent = 100;
+bool pwmMode = false; // true once PWM_PIN has been driven by analogWrite
 bool bleReady = false, centralConnected = false;
 
 void publishState() { if (bleReady) stateCharacteristic.writeValue(pump.running ? 1 : 0); }
+void publishSpeed() { if (bleReady) speedCharacteristic.writeValue(speedPercent); }
+void resetSpeed() { speedPercent = 100; publishSpeed(); }
 void publishSettings() {
   if (!bleReady) return;
   uint8_t bytes[5] = {1, (uint8_t)buttonDurationMs, (uint8_t)(buttonDurationMs >> 8),
@@ -34,8 +42,8 @@ void saveSettings(uint32_t duration) {
   publishSettings(); // Browser reads back the accepted value, including on rejection.
 }
 void stopPump() {
-  digitalWrite(STANDBY_PIN, LOW);
-  digitalWrite(PWM_PIN, LOW);
+  digitalWrite(STANDBY_PIN, LOW); // Standby off stops the motor whatever PWM_PIN does.
+  if (pwmMode) analogWrite(PWM_PIN, 0); else digitalWrite(PWM_PIN, LOW);
   pump.stop();
   publishState();
 }
@@ -43,12 +51,14 @@ void startPump(bool wireless, uint32_t durationMs = 2000) {
   if (!pump.start(millis(), wireless, durationMs)) return;
   digitalWrite(DIR1_PIN, HIGH);
   digitalWrite(DIR2_PIN, LOW);
-  digitalWrite(PWM_PIN, HIGH);
+  if (speedPercent < 100) { analogWrite(PWM_PIN, PumpSpeed::duty(speedPercent)); pwmMode = true; }
+  else if (pwmMode) analogWrite(PWM_PIN, 255); // Once in PWM mode, stay in it for full speed.
+  else digitalWrite(PWM_PIN, HIGH);            // Original full-on behavior.
   digitalWrite(STANDBY_PIN, HIGH);
   publishState();
 }
-void onConnect(BLEDevice central) { centralConnected = true; stopPump(); }
-void onDisconnect(BLEDevice central) { centralConnected = false; stopPump(); }
+void onConnect(BLEDevice central) { centralConnected = true; stopPump(); resetSpeed(); }
+void onDisconnect(BLEDevice central) { centralConnected = false; stopPump(); resetSpeed(); }
 void onCommand(BLEDevice central, BLECharacteristic characteristic) {
   const uint8_t* bytes = commandCharacteristic.value();
   const int length = commandCharacteristic.valueLength();
@@ -60,6 +70,13 @@ void onCommand(BLEDevice central, BLECharacteristic characteristic) {
     } else if (duration < PumpControl::minDurationMs || duration > PumpControl::maxDurationMs) {
       stopPump();
     } else if (centralConnected) startPump(true, duration);
+    return;
+  }
+  if (length == 2 && bytes[0] == 6) {
+    // [6, percent]: speed for the next pulse. Invalid values are ignored; the
+    // page reads …a104… back to confirm. A running pulse keeps its speed.
+    if (centralConnected && PumpSpeed::valid(bytes[1])) speedPercent = bytes[1];
+    publishSpeed();
     return;
   }
   if (length != 1) { stopPump(); return; }
@@ -94,6 +111,7 @@ void setup() {
   pumpService.addCharacteristic(commandCharacteristic);
   pumpService.addCharacteristic(stateCharacteristic);
   pumpService.addCharacteristic(settingsCharacteristic);
+  pumpService.addCharacteristic(speedCharacteristic);
   BLE.addService(pumpService);
   BLE.setEventHandler(BLEConnected, onConnect);
   BLE.setEventHandler(BLEDisconnected, onDisconnect);
@@ -101,8 +119,9 @@ void setup() {
   bleReady = true;
   publishState();
   publishSettings();
+  publishSpeed();
   BLE.advertise();
-  Serial.println("Eric Pump v3: D2 button, saved dose, BLE ready. Motor stopped.");
+  Serial.println("Eric Pump v4: D2 button, saved dose, speed control, BLE ready. Motor stopped.");
 }
 void loop() {
   if (pump.expired(millis())) stopPump();
@@ -116,7 +135,8 @@ void loop() {
     if (command == 's' || command == 'S') stopPump();
     if ((command == 't' || command == 'T') && !centralConnected) startPump(false);
     if (command == '?') {
-      Serial.print("Eric Pump v3 | BUTTON ms: "); Serial.print(buttonDurationMs);
+      Serial.print("Eric Pump v4 | BUTTON ms: "); Serial.print(buttonDurationMs);
+      Serial.print(" | SPEED %: "); Serial.print(speedPercent);
       Serial.println(pump.running ? " | RUNNING" : " | STOPPED");
     }
   }

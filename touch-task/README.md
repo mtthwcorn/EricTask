@@ -87,6 +87,16 @@ The repository's `vercel.json` makes every deployment do four things, in order:
    - **Stop pump**
    - export data, log a clock check, **Resume task**, or **End session**
 
+### Pump speed (gentler stream)
+
+The pump box (on the start screen and in the experimenter panel) has **Pump speed (%)**, from 10 to 100. Lower speed means a slower, gentler stream.
+
+- **Same amount, delivered more slowly:** at lower speed, each reward runs proportionally longer, so the estimated mL per hit stays about the same. For example, 0.3 mL is a 0.2 s run at 100% and a 0.4 s run at 50%. The screen shows the run time.
+- **Approximate below 100%:** the 90 mL/min rate is for full speed, and real flow at lower speeds isn't exactly proportional. Very low settings (below about 20–30%) may not turn the motor at all.
+- **Needs the Eric Pump v4 firmware** (see `firmware/README.md`). With older firmware the box says *Speed control not available* and rewards run at full speed.
+- **Applied automatically:** the Arduino resets to 100% whenever it connects, so the task sends your speed after each connection and checks it before every reward. Changes apply from the next reward. The value is remembered on the tablet, and each trial records the speed used (`pumpSpeedPct`).
+- **Physical button:** while the task has lowered the speed, a button press runs the button's saved duration at that speed, so it gives proportionally less juice.
+
 ### Physical juice button (wired to the Arduino)
 
 Matt's **Eric Pump v3** firmware adds a push button wired to the Arduino (D2 to GND). Wiring, firmware upload and dose setup are in `firmware/README.md`; set the button's dose at `https://churchland-block-fit.vercel.app/pump/#settings`.
@@ -195,6 +205,7 @@ Each check stores `offsetMs`, which is tablet time minus reference time (positiv
 | `rewardStatus` | `delivered` (the Arduino confirmed a full run), `practice`, or `failed: <reason>` |
 | `rewardDonePerfMs` | When the Arduino confirmed the pump stopped |
 | `rewardWaitMs` | Time the reward waited for a running physical-button or manual dose to finish |
+| `pumpSpeedPct` | Pump speed (%) used for this reward |
 | `trialEndWallMs`, `trialEndPerfMs` | The clock pair at the end of the trial |
 
 ### Loading in Python

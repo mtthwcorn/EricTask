@@ -65,7 +65,7 @@ button:disabled { opacity: 0.5; }
 #pump-box { margin: 8px 0; }
 #pump-box label { display: inline-block; margin: 0 6px 0 12px; }
 #reward-ml { width: 110px; }
-#iti-min, #iti-max { width: 90px; }
+#iti-min, #iti-max, #pump-speed { width: 90px; }
 .pump-label { font-size: 16px; margin: 0 8px; color: #9fe0a8; }
 
 /* Dim message on the black task screen after the task stops itself */

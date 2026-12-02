@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.5.2',
+  appVersion: '0.6.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -102,6 +102,13 @@ const CONFIG = {
   // experimenter panel and remembered on the tablet; this is only the value
   // used the very first time, before anything has been typed.
   defaultRewardMl: 0.3,
+
+  // Pump speed in percent of full power (10–100), for a gentler stream. Set on
+  // the start screen / panel; this is only the first-time value. Needs the
+  // Eric Pump v4 firmware. At lower speed each reward runs proportionally
+  // longer, so the estimated mL per hit stays about the same (the 90 mL/min
+  // rate is only measured at full speed, so mL at lower speeds is approximate).
+  defaultPumpSpeedPct: 100,
 
   // ---------------- Manual juice from buttons ----------------
   // Pressing any of these keys gives one manual reward (the current mL per

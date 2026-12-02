@@ -1,4 +1,4 @@
-# Physical juice button — Eric Pump v3
+# Physical juice button and pump speed — Eric Pump v4
 
 ## Wiring
 
@@ -51,6 +51,27 @@ after upload so Chrome can discover its new settings characteristic.
 - The existing Block Fit and touch-task protocols remain compatible. Their reward
   settings are separate from the saved physical-button dose.
 
+## Pump speed (v4)
+
+For a gentler juice stream, a page can lower the motor's power to **10–100%** of full speed.
+The board drives the TB6612FNG's PWM input (D5) with `analogWrite` at that duty instead of
+switching it fully on. No wiring changes.
+
+- **Not saved:** the speed resets to **100% on every Bluetooth connect and disconnect**, and at
+  power-up. Block Fit, the pump page, and the physical button without a tablet behave exactly as
+  in v3 unless a page sets a speed during its connection.
+- The touch task sets the speed after each connection and stretches each reward's run time by
+  100/speed, so the estimated mL stays about the same, delivered more slowly.
+- A physical-button press while a page has lowered the speed runs the saved *duration* at that
+  speed, so it gives proportionally less juice.
+- Flow at reduced speed is **not proportional** in practice, and below about 20–30% the motor may
+  not turn. Check a few settings by timing and measuring doses.
+- `analogWrite` uses the board's default PWM frequency (a few hundred Hz), so the motor may hum or
+  whine audibly at reduced speed. If that bothers the animals, the PWM frequency can be raised
+  above hearing (e.g. 20 kHz, which the TB6612FNG supports) in a later revision.
+- Untested on hardware: no Arduino was connected when this was written. After uploading, check
+  that 100% matches v3 and that 50% visibly slows the pump.
+
 ## BLE protocol
 
 Service `3e61a100-27c5-4b4a-a89d-72b7b1478420`; device name `Eric Pump`.
@@ -60,10 +81,14 @@ Service `3e61a100-27c5-4b4a-a89d-72b7b1478420`; device name `Eric Pump`.
 | `…a101…` | Write with response | Commands below |
 | `…a102…` | Read / notify | `0` stopped, `1` running (output state, not flow measurement) |
 | `…a103…` | Read / notify | `1` protocol version, then uint32 LE saved button duration in ms; 0 disables |
+| `…a104…` | Read / notify | Current motor speed in percent, 10–100 (v4; resets to 100 on connect/disconnect) |
 
 Existing commands: `[0]` stop, `[1]` legacy two-second pulse, `[2]` heartbeat,
 `[3]` status, `[4, duration uint32 LE]` browser pulse.
 New command: `[5, duration uint32 LE]` saves button duration; 0 disables.
+v4 command: `[6, percent]` sets the speed for the next pulse (10–100; other values are ignored).
+A running pulse keeps its speed. Read `…a104…` to confirm. Older firmware treats this
+two-byte command as malformed and stops the pump, so pages check for `…a104…` first.
 Changes are rejected during a pulse or for invalid durations. Read `…a103…`
 after writing and compare before showing success. Malformed commands stop the pump.
 The UI reads the device setting on every connection and never replays an old browser value.
@@ -71,7 +96,7 @@ The UI reads the device setting on every connection and never replays an old bro
 ## Verification
 
 `npm run test:firmware` checks debounce, held buttons, busy presses, corruption,
-timer rollover, duration limits, and heartbeat stops using the same C++ control code.
+timer rollover, duration limits, heartbeat stops, and speed limits/duty using the same C++ control code.
 
 Compile for hardware with:
 
