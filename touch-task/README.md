@@ -75,6 +75,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
      - **Set the interval on the start screen** under **Inter-trial interval (seconds)**: type the same number twice for a fixed interval (for example 1 to 1), or two numbers for a random interval between them (for example 1 to 3). Each task remembers its own value on the tablet, and each session saves the interval it used (`itiMs`). Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
      - To bring back a black cooldown screen after each reward (green as a cue for "touch now"), set `anywhereStayGreen: false` and a cooldown such as `anywhereCooldownMs: [1000, 1500]` in `config.js`.
    - **Touch the dot**: the dot task described below.
+   - **Button cue (dot grows when juice is given by hand)**: a small green dot sits in the middle of a black screen. Whenever you give juice by hand, the dot grows big while the juice flows, then shrinks back. That includes the physical button wired to the Arduino, the volume buttons, and **Give one reward now** in the panel. It stays big for at least 0.6 s, even for a short dose. Touches give no juice; they're only counted. Use **Start with juice** so the tablet is connected to the pump: it can only see physical-button presses while connected. The inter-trial interval isn't used. Sizes, color and timing are under *Button-cue task* in `config.js`.
 
    The choice is remembered for next time and saved with each session.
 2. Tap **Connect pump**. Enter **mL per hit**; the screen shows the matching pump run time at 90 mL/min.
@@ -206,6 +207,15 @@ Each check stores `offsetMs`, which is tablet time minus reference time (positiv
 | `rewardDonePerfMs` | When the Arduino confirmed the pump stopped |
 | `rewardWaitMs` | Time the reward waited for a running physical-button or manual dose to finish |
 | `pumpSpeedPct` | Pump speed (%) used for this reward |
+
+In the **button-cue task**, each hand-given reward is one trial record with `outcome` = `manualJuice`, plus:
+
+| Field | Meaning |
+|---|---|
+| `rewardSource` | `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |
+| `rewardStartPerfMs`, `rewardEndPerfMs` | When the juice started and stopped. For the physical button, this is when the tablet *saw* the pump start, a few hundredths of a second after the press. |
+| `cueGrowPerfMs`, `cueShrinkPerfMs` | When the dot started growing and started shrinking back |
+| `itiTouchesBefore`, `touchesDuringCue` | Touches since the previous hand reward, and touches while the dot was big |
 | `trialEndWallMs`, `trialEndPerfMs` | The clock pair at the end of the trial |
 
 ### Loading in Python
