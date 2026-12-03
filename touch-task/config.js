@@ -19,13 +19,16 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.6.0',
+  appVersion: '0.7.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
   // time. The choice is remembered on the tablet and saved with each session.
   //   'anywhere' — the whole screen turns green; ANY touch on it gives juice
   //   'dot'      — touch the dot for juice (touches elsewhere are misses)
+  //   'buttonCue'— a small green dot in the middle grows big whenever juice is
+  //                given by hand (physical button, volume keys, panel button);
+  //                touches give no juice and are only counted
   defaultTaskMode: 'anywhere',
 
   // ---------------- Touch-anywhere task ----------------
@@ -52,6 +55,13 @@ const CONFIG = {
   // (Note: the two invisible 100 px corner zones for the experimenter panel
   // stay active, so touches in the very top-left/top-right corners do not
   // give juice.)
+
+  // ---------------- Button-cue task ----------------
+  cueColor: '#00a651',
+  cueSmallRadiusPx: 40,     // the dot while waiting
+  cueBigRadiusPx: 300,      // the dot while juice is flowing
+  cueGrowMs: 150,           // how fast it grows and shrinks (animation)
+  cueMinBigMs: 600,         // stays big at least this long, even for a short dose
 
   // ---------------- Dot (the touch target, dot task only) ----------------
   dotRadiusPx: 60,          // radius of the visible dot
