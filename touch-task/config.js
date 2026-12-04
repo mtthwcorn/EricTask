@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.7.0',
+  appVersion: '0.7.1',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -58,13 +58,15 @@ const CONFIG = {
 
   // ---------------- Button-cue task ----------------
   cueColor: '#00a651',
+  // (Dot sizes are set on the start screen, in pixels across; these radii are
+  // only the first-time defaults. The values used are saved with each session.)
   cueSmallRadiusPx: 40,     // the dot while waiting
   cueBigRadiusPx: 300,      // the dot while juice is flowing
   cueGrowMs: 150,           // how fast it grows and shrinks (animation)
   cueMinBigMs: 600,         // stays big at least this long, even for a short dose
 
   // ---------------- Dot (the touch target, dot task only) ----------------
-  dotRadiusPx: 60,          // radius of the visible dot
+  dotRadiusPx: 60,          // radius of the visible dot (default; set on the start screen)
   hitTolerancePx: 25,       // extra "forgiveness" around the dot: a touch counts
                             // as a hit if it lands within dotRadius + tolerance
   dotColor: '#ffffff',

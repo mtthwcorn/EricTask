@@ -37,6 +37,16 @@
     <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
     <input id="iti-max" type="number" min="0" max="60" step="0.1" inputmode="decimal">
     <span id="iti-note" class="hint"></span>
+    <div id="dot-size-row" hidden>
+      <label for="dot-diameter">Dot size (pixels across)</label>
+      <input id="dot-diameter" type="number" min="10" max="3000" step="10" inputmode="numeric">
+    </div>
+    <div id="cue-size-row" hidden>
+      <label for="cue-small">Dot size (pixels across)</label>
+      waiting <input id="cue-small" type="number" min="10" max="3000" step="10" inputmode="numeric">
+      while juice flows <input id="cue-big" type="number" min="10" max="3000" step="10" inputmode="numeric">
+    </div>
+    <span id="size-note" class="hint"></span>
     <div id="pump-slot-start"></div>
     <button id="start-juice-btn" class="big">Start with juice</button>
     <button id="start-practice-btn">Start practice (no juice)</button>
