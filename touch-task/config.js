@@ -19,13 +19,16 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.7.1',
+  appVersion: '0.8.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
   // time. The choice is remembered on the tablet and saved with each session.
   //   'anywhere' — the whole screen turns green; ANY touch on it gives juice
   //   'dot'      — touch the dot for juice (touches elsewhere are misses)
+  //   'buttonCueTouch' — like 'buttonCue', but a touch anywhere ALSO gives juice
+  //                and grows the dot (then touches pause for the inter-trial
+  //                interval, set on the start screen)
   //   'buttonCue'— a small green dot in the middle grows big whenever juice is
   //                given by hand (physical button, volume keys, panel button);
   //                touches give no juice and are only counted
