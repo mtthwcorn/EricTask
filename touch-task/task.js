@@ -99,6 +99,12 @@ const els = {
   itiMin: $('iti-min'),
   itiMax: $('iti-max'),
   itiNote: $('iti-note'),
+  dotSizeRow: $('dot-size-row'),
+  cueSizeRow: $('cue-size-row'),
+  dotDiameter: $('dot-diameter'),
+  cueSmall: $('cue-small'),
+  cueBig: $('cue-big'),
+  sizeNote: $('size-note'),
   startJuiceBtn: $('start-juice-btn'),
   startPracticeBtn: $('start-practice-btn'),
   startMsg: $('start-msg'),
@@ -163,6 +169,7 @@ const runner = new PulseRunner(link);
 const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
 const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
+const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembered
 
 // ---------- Task state ----------
 let session = null;        // the current session record (null = no session)
@@ -239,9 +246,12 @@ function logEvent(type, detail) {
   els.taskMode.addEventListener('change', () => {
     try { localStorage.setItem(TASK_MODE_KEY, els.taskMode.value); } catch (e) { /* ignore */ }
     loadItiFields(); // each task remembers its own interval
+    showSizeFields();
   });
   loadItiFields();
   for (const el of [els.itiMin, els.itiMax]) el.addEventListener('input', saveItiFields);
+  loadSizeFields();
+  for (const el of [els.dotDiameter, els.cueSmall, els.cueBig]) el.addEventListener('input', saveSizeFields);
 
   // Web Bluetooth only exists in Chrome (Android/desktop) on an https page.
   if (!window.isSecureContext || !navigator.bluetooth) {
@@ -342,12 +352,65 @@ function readIti() {
   return { ok, ms: ok ? [Math.round(lo * 1000), Math.round(hi * 1000)] : null, message };
 }
 
+// ---------- Dot sizes (set on the start screen, in pixels across) ----------
+// "Touch the dot" shows one size; "Button cue" shows the waiting and the big
+// size. All three are remembered on the tablet and saved with each session.
+
+function loadSizeFields() {
+  const s = { dot: 2 * CONFIG.dotRadiusPx, cueSmall: 2 * CONFIG.cueSmallRadiusPx, cueBig: 2 * CONFIG.cueBigRadiusPx };
+  try { Object.assign(s, JSON.parse(localStorage.getItem(SIZES_KEY)) || {}); } catch (e) { /* use defaults */ }
+  els.dotDiameter.value = s.dot;
+  els.cueSmall.value = s.cueSmall;
+  els.cueBig.value = s.cueBig;
+  showSizeFields();
+}
+
+function showSizeFields() {
+  els.dotSizeRow.hidden = els.taskMode.value !== 'dot';
+  els.cueSizeRow.hidden = els.taskMode.value !== 'buttonCue';
+  readSizes();
+}
+
+function saveSizeFields() {
+  const r = readSizes();
+  if (r.ok) { try { localStorage.setItem(SIZES_KEY, JSON.stringify(r.sizes)); } catch (e) { /* ignore */ } }
+}
+
+// Check the size boxes. Returns { ok, sizes: { dot, cueSmall, cueBig } (px across), message }.
+function readSizes() {
+  const num = (el) => (el.value === '' ? NaN : Number(el.value));
+  const sizes = { dot: num(els.dotDiameter), cueSmall: num(els.cueSmall), cueBig: num(els.cueBig) };
+  const good = (v) => Number.isFinite(v) && v >= 10 && v <= 3000;
+  const shortSide = Math.min(window.innerWidth, window.innerHeight);
+  const mode = els.taskMode.value;
+  let ok = true, message = '';
+  if (mode === 'dot') {
+    if (!good(sizes.dot)) { ok = false; message = 'Dot size: enter a number from 10 to 3000 pixels.'; }
+    else if (sizes.dot > shortSide) message = `Bigger than the screen's short side (${shortSide} px).`;
+    else message = `Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
+  } else if (mode === 'buttonCue') {
+    if (!good(sizes.cueSmall) || !good(sizes.cueBig)) { ok = false; message = 'Dot sizes: enter numbers from 10 to 3000 pixels.'; }
+    else if (sizes.cueBig <= sizes.cueSmall) { ok = false; message = 'The "while juice flows" size must be bigger than the "waiting" size.'; }
+    else message = `Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
+  }
+  els.sizeNote.textContent = message;
+  // Invalid boxes for the other task don't block this one: fall back to defaults.
+  if (!good(sizes.dot)) sizes.dot = 2 * CONFIG.dotRadiusPx;
+  if (!good(sizes.cueSmall) || !good(sizes.cueBig) || sizes.cueBig <= sizes.cueSmall) {
+    sizes.cueSmall = 2 * CONFIG.cueSmallRadiusPx; sizes.cueBig = 2 * CONFIG.cueBigRadiusPx;
+  }
+  return { ok, sizes, message };
+}
+
 async function startSession(rewardMode) {
   const subject = els.subjectInput.value.trim();
   if (!subject) { els.startMsg.textContent = 'Enter a subject name first.'; return; }
   const iti = readIti();
   if (!iti.ok) { els.startMsg.textContent = 'Inter-trial interval: ' + iti.message; return; }
   saveItiFields();
+  const sizeCheck = readSizes();
+  if (!sizeCheck.ok) { els.startMsg.textContent = sizeCheck.message; return; }
+  saveSizeFields();
   if (rewardMode === 'juice') {
     const problem = juiceProblem();
     if (problem) { els.startMsg.textContent = problem; return; }
@@ -370,6 +433,9 @@ async function startSession(rewardMode) {
     appVersion: CONFIG.appVersion,
     taskMode: els.taskMode.value,       // 'anywhere' or 'dot'
     itiMs: iti.ms,                      // inter-trial interval used [min, max] ms
+    dotDiameterPx: sizeCheck.sizes.dot,          // dot task
+    cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // button-cue task, waiting
+    cueBigDiameterPx: sizeCheck.sizes.cueBig,     // button-cue task, juice flowing
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
     buttonDoseMs,                       // dose saved for the Arduino's physical button
@@ -462,7 +528,8 @@ function pickDotPosition() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   if (CONFIG.dotPosition === 'center') return { x: w / 2, y: h / 2 };
-  const m = Math.max(CONFIG.edgeMarginPx, CONFIG.dotRadiusPx);
+  // Keep the whole dot on screen and clear of the hidden 100 px corner zones.
+  const m = Math.max(CONFIG.edgeMarginPx, session.dotDiameterPx / 2 + 120);
   // If the screen is too small for the margin, fall back to the center.
   const x = w > 2 * m ? m + Math.random() * (w - 2 * m) : w / 2;
   const y = h > 2 * m ? m + Math.random() * (h - 2 * m) : h / 2;
@@ -483,7 +550,7 @@ function showDot() {
   itiTimer = null;
   const anywhere = session.taskMode === 'anywhere';
   const { x, y } = anywhere ? { x: null, y: null } : pickDotPosition();
-  const r = anywhere ? null : CONFIG.dotRadiusPx;
+  const r = anywhere ? null : session.dotDiameterPx / 2;
   trialNum++;
 
   // Per-trial clock pair, read back to back (see notes at top of file).
@@ -1004,19 +1071,19 @@ let cueShrinkTimer = null;
 function startCueWaiting() {
   state = 'cue';
   setArenaColor(CONFIG.backgroundColor);
-  const r = CONFIG.cueBigRadiusPx;
+  const r = session.cueBigDiameterPx / 2;
   els.dot.style.transition = 'none';
   els.dot.style.background = CONFIG.cueColor;
   els.dot.style.width = els.dot.style.height = `${2 * r}px`;
   els.dot.style.left = `${window.innerWidth / 2 - r}px`;
   els.dot.style.top = `${window.innerHeight / 2 - r}px`;
-  els.dot.style.transform = `scale(${CONFIG.cueSmallRadiusPx / r})`;
+  els.dot.style.transform = `scale(${session.cueSmallDiameterPx / session.cueBigDiameterPx})`;
   els.dot.hidden = false;
 }
 
 function setCueBig(big) {
   els.dot.style.transition = `transform ${CONFIG.cueGrowMs}ms ease-out`;
-  els.dot.style.transform = big ? 'scale(1)' : `scale(${CONFIG.cueSmallRadiusPx / CONFIG.cueBigRadiusPx})`;
+  els.dot.style.transform = big ? 'scale(1)' : `scale(${session.cueSmallDiameterPx / session.cueBigDiameterPx})`;
 }
 
 // Juice given by hand has started: grow the dot and open a trial record.
