@@ -63,6 +63,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 ### Recommended tablet settings
 
 - **Screen pinning:** Settings → Security → **App pinning** (the menu path varies by brand). Then open the app, open the app switcher, tap the app icon, and choose **Pin**. This matters even more now, because leaving the app pauses the task (see Part 3).
+- **Back button:** during a session the task absorbs Back presses, so Back does nothing, and fullscreen comes back on the next touch. Each press is logged as a `backPressed` event (and leaving fullscreen as `fullscreenExited`). Two Back presses with no touch in between can still get through, so keep screen pinning on too. After **End session**, Back works normally again.
 - Turn on **Do Not Disturb**, set **auto-rotate off** (locked in landscape), and set the volume so the reward tone is audible.
 
 ---

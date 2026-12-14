@@ -438,6 +438,7 @@ async function startSession(rewardMode) {
   enterFullscreen();
   unlockAudio();
   requestWakeLock();
+  armBackTrap();
 
   // The session "anchor": both clocks read back to back at the start.
   const wall = Date.now();
@@ -504,6 +505,7 @@ async function endSession() {
   await saveSession();
   session = null;
 
+  disarmBackTrap();
   releaseWakeLock();
   exitFullscreen();
   closeAdmin();
@@ -1139,6 +1141,40 @@ function enterFullscreen() {
 function exitFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
+
+// =============================================================================
+// BACK BUTTON TRAP: during a session, Android's Back button does nothing
+// -----------------------------------------------------------------------------
+// A web page can't switch Back off, but it can absorb it: the task keeps one
+// extra history entry, so Back uses that up instead of leaving the page, and
+// the task adds it back right away. Chrome ignores history entries added
+// without a touch, so the entry is also re-added on every touch, and
+// fullscreen (which the first Back press exits) is restored on the next touch.
+// Each Back press is logged as a 'backPressed' event. Use screen pinning too:
+// two Back presses with no touch in between can still get through.
+// =============================================================================
+function armBackTrap() {
+  // Called at session start (before the session record exists) and on touches.
+  if (!(history.state && history.state.backTrap)) history.pushState({ backTrap: true }, '');
+}
+function disarmBackTrap() {
+  // Drop our extra entry so Back works normally on the start screen.
+  if (history.state && history.state.backTrap) history.back();
+}
+window.addEventListener('popstate', () => {
+  if (!session) return;
+  history.pushState({ backTrap: true }, '');
+  logEvent('backPressed');
+});
+document.addEventListener('fullscreenchange', () => {
+  if (session && !document.fullscreenElement) logEvent('fullscreenExited');
+});
+// Capture phase, so this runs before the task's own touch handling.
+document.addEventListener('pointerdown', () => {
+  if (!session) return;
+  armBackTrap();
+  if (!document.fullscreenElement) enterFullscreen();
+}, true);
 async function requestWakeLock() {
   try {
     if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
