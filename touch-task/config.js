@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.8.0',
+  appVersion: '0.9.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -124,6 +124,16 @@ const CONFIG = {
   // longer, so the estimated mL per hit stays about the same (the 90 mL/min
   // rate is only measured at full speed, so mL at lower speeds is approximate).
   defaultPumpSpeedPct: 100,
+
+  // ---------------- Fill / empty pump button ----------------
+  // The "Fill/empty pump" button (touch-or-button cue task only; on the start
+  // screen and in the experimenter panel) runs the pump once to fill the line
+  // with juice, or to run it out. It uses these values, NOT mL per hit or the
+  // pump speed box. When it finishes (or you tap Stop pump), the Arduino goes
+  // back to the speed typed in the box, so the task's rewards are unchanged.
+  // Logged as a 'pumpFill' event, not as a reward.
+  fillPumpMl: 6,            // mL per tap (0.15–90; at 100% speed 6 mL = 4 s run)
+  fillPumpSpeedPct: 100,    // 10–100 (needs the v4 firmware below 100)
 
   // ---------------- Manual juice from buttons ----------------
   // Pressing any of these keys gives one manual reward (the current mL per

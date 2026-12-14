@@ -148,6 +148,9 @@ const els = {
   dosePreview: $('dose-preview'),
   giveRewardBtn: $('give-reward-btn'),
   stopPumpBtn: $('stop-pump-btn'),
+  fillRow: $('fill-row'),
+  fillPumpBtn: $('fill-pump-btn'),
+  fillNote: $('fill-note'),
   pumpNote: $('pump-note'),
   buttonDose: $('button-dose'),
   manualKeys: $('manual-keys'),
@@ -207,6 +210,7 @@ const PUMP_SPEED_UUID = '3e61a104-27c5-4b4a-a89d-72b7b1478420';
 const PUMP_SPEED_KEY = 'nhp-touch-task-pump-speed';
 let speedSupported = null; // null = unknown/not connected, false = older firmware
 let deviceSpeedPct = null; // the speed the Arduino last reported
+let fillPulse = null;      // a fill/empty run in progress (a Promise), or null
 
 function newCounts() {
   return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, saveErrors: 0 };
@@ -253,6 +257,7 @@ function logEvent(type, detail) {
     try { localStorage.setItem(TASK_MODE_KEY, els.taskMode.value); } catch (e) { /* ignore */ }
     loadItiFields(); // each task remembers its own interval
     showSizeFields();
+    refreshPump();   // the fill/empty button belongs to one task only
   });
   loadItiFields();
   for (const el of [els.itiMin, els.itiMax]) el.addEventListener('input', saveItiFields);
@@ -748,11 +753,10 @@ function pulsePlan(ml, speedPct) {
     estimatedMl: (durationMs / 1000) * PUMP_ML_PER_SECOND * speedPct / 100 };
 }
 
-// Send the typed speed to the Arduino and read back what it accepted.
-// Older firmware has no speed characteristic: then nothing is sent.
-async function applySpeed() {
+// Send a speed to the Arduino (by default the typed one) and read back what it
+// accepted. Older firmware has no speed characteristic: then nothing is sent.
+async function applySpeed(want = desiredSpeedPct()) {
   if (!link.device?.gatt.connected || ['offline', 'connecting'].includes(link.phase)) return;
-  const want = desiredSpeedPct();
   if (want === null) return;
   try {
     const value = await link.enqueue(async () => {
@@ -774,6 +778,7 @@ async function applySpeed() {
 // Before each reward: make sure the Arduino is at the typed speed (it resets
 // to 100% on every reconnect). Does nothing if it already is.
 async function ensureSpeed() {
+  if (fillPulse) await fillPulse; // a fill/empty run restores the typed speed when it ends
   if (speedSupported !== false && desiredSpeedPct() !== null && deviceSpeedPct !== desiredSpeedPct()) await applySpeed();
 }
 
@@ -845,6 +850,7 @@ async function deliverJuice(t) {
 // or the Arduino's physical button). Rejects if the pump disconnects, or if it
 // stays busy longer than the longest possible dose (60 s) plus a margin.
 async function waitForPumpFree() {
+  if (fillPulse) await fillPulse;
   if (manualPulse) await manualPulse;
   if (pumpReady()) return;
   await new Promise((resolve, reject) => {
@@ -936,6 +942,54 @@ els.pumpSpeed.addEventListener('change', () => {
 // Hand reward: one pulse of the current amount (also handy for priming the line).
 els.giveRewardBtn.addEventListener('click', () => giveManualReward('panel button'));
 
+// ---------- Fill / empty pump (touch-or-button cue task) ----------
+// One run of CONFIG.fillPumpMl at CONFIG.fillPumpSpeedPct, to fill the line or
+// run it out. Then the Arduino goes back to the speed typed in the box, so
+// rewards keep using the task's own mL per hit and pump speed. Stop pump ends
+// it early. Not a reward: logged as a 'pumpFill' event only.
+function fillSpeedPct() {
+  const v = CONFIG.fillPumpSpeedPct;
+  return Number.isInteger(v) && v >= 10 && v <= 100 ? v : null;
+}
+function fillPlanPreview() {
+  const pct = fillSpeedPct();
+  if (pct === null) throw new Error('fillPumpSpeedPct in config.js must be a whole number from 10 to 100.');
+  return pulsePlan(CONFIG.fillPumpMl, speedSupported === false ? 100 : pct);
+}
+
+els.fillPumpBtn.addEventListener('click', async () => {
+  const note = (msg) => { els.pumpNote.hidden = false; els.pumpNote.textContent = msg; };
+  if (fillPulse || manualPulse || !pumpReady()) { note('Fill/empty skipped: the pump is busy or not connected.'); return; }
+  let plan;
+  let status = 'delivered';
+  let finish;
+  fillPulse = new Promise((resolve) => { finish = resolve; }); // blocks other rewards meanwhile
+  refreshPump();
+  try {
+    const want = fillSpeedPct();
+    fillPlanPreview(); // checks the config values before touching the speed
+    await applySpeed(want);
+    // Older firmware runs at full speed whatever we ask.
+    plan = pulsePlan(CONFIG.fillPumpMl, speedSupported ? deviceSpeedPct : 100);
+    logEvent('pumpFillStart', `${plan.requestedMl} mL, ${plan.durationMs} ms at ${plan.speedPct}% speed`);
+    note(`Filling/emptying: ${plan.requestedMl} mL (${plan.seconds.toFixed(1)} s at ${plan.speedPct}%). Stop pump ends it early.`);
+    await runner.pulse(plan.seconds);
+  } catch (e) {
+    status = /^Pulse stopped/.test(e.message) ? 'stopped early (Stop pump)' : 'failed: ' + e.message;
+  }
+  // Back to the task's own speed (the box), whatever happened.
+  try { if (speedSupported && deviceSpeedPct !== desiredSpeedPct()) await applySpeed(); } catch (e) { /* logged by applySpeed */ }
+  fillPulse = null;
+  finish();
+  logEvent('pumpFill', plan
+    ? `${plan.requestedMl} mL, ${plan.durationMs} ms at ${plan.speedPct}% speed, ${status}`
+    : status);
+  note(status === 'delivered'
+    ? `Fill/empty done (${plan.requestedMl} mL). Pump back to ${speedSupported ? deviceSpeedPct + '%' : 'full speed'} for rewards.`
+    : 'Fill/empty ' + status);
+  refreshPump();
+});
+
 // Manual juice from hardware keys (volume buttons, or a Bluetooth remote).
 document.addEventListener('keydown', (e) => {
   els.lastKey.textContent = `${e.key || '?'} (code ${e.keyCode})`;
@@ -964,7 +1018,7 @@ async function touchReward(e) {
 
 async function giveManualReward(source, touch) {
   const note = (msg) => { els.pumpNote.hidden = false; els.pumpNote.textContent = msg; };
-  if (manualPulse || state === 'reward' || !pumpReady()) {
+  if (manualPulse || fillPulse || state === 'reward' || !pumpReady()) {
     const why = !link.device?.gatt.connected ? 'pump not connected' : 'a reward is already running';
     logEvent('manualRewardSkipped', `${source}: ${why}`);
     note(`Manual reward skipped (${why}).`);
@@ -1059,7 +1113,18 @@ function refreshPump() {
   const taskIdle = !session || state === 'paused' || state === 'cue';
   els.giveRewardBtn.disabled = !pumpReady() || !planOK || !taskIdle;
   els.stopPumpBtn.disabled = !connected;
-  els.startJuiceBtn.disabled = !pumpReady() || !planOK;
+  els.startJuiceBtn.disabled = !pumpReady() || !planOK || !!fillPulse;
+
+  // Fill/empty button: touch-or-button cue task only, while no trial is running.
+  els.fillRow.hidden = els.taskMode.value !== 'buttonCueTouch';
+  let fillOK = false;
+  try {
+    const f = fillPlanPreview();
+    fillOK = true;
+    els.fillNote.textContent = fillPulse ? 'running…'
+      : `${f.requestedMl} mL at ${f.speedPct}% speed (${f.seconds.toFixed(1)} s). Rewards keep mL per hit and the speed above.`;
+  } catch (e) { els.fillNote.textContent = e.message; }
+  els.fillPumpBtn.disabled = !pumpReady() || !fillOK || !!fillPulse || !!manualPulse || (session && state !== 'paused');
 }
 
 // =============================================================================

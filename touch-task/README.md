@@ -86,6 +86,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
    - connect or disconnect the pump
    - change **mL per hit**. The new amount applies from the next hit; the reward being delivered keeps the amount that was set when the hit happened.
    - **Give one reward now**, for hand-shaping or priming the line (logged as an event)
+   - **Fill/empty pump** (touch-or-button cue task only; see below)
    - **Stop pump**
    - export data, log a clock check, **Resume task**, or **End session**
 
@@ -98,6 +99,15 @@ The pump box (on the start screen and in the experimenter panel) has **Pump spee
 - **Needs the Eric Pump v4 firmware** (see `firmware/README.md`). With older firmware the box says *Speed control not available* and rewards run at full speed.
 - **Applied automatically:** the Arduino resets to 100% whenever it connects, so the task sends your speed after each connection and checks it before every reward. Changes apply from the next reward. The value is remembered on the tablet, and each trial records the speed used (`pumpSpeedPct`).
 - **Physical button:** while the task has lowered the speed, a button press runs the button's saved duration at that speed, so it gives proportionally less juice.
+
+### Fill/empty pump (touch-or-button cue task)
+
+When **Touch or button cue** is selected, the pump box has a **Fill/empty pump** button. Use it to fill the line with juice before a session, or to run the line out afterward.
+
+- **One tap runs 6 mL at 100% speed** (a 4 s run). Set the amount and speed in `config.js`: `fillPumpMl` (0.15–90) and `fillPumpSpeedPct` (10–100). The note beside the button shows the current values and run time.
+- **The task's own settings aren't changed.** When the run ends, the Arduino goes back to the **Pump speed (%)** in the box, and rewards keep using **mL per hit**. Tap **Stop pump** to end a run early; the speed is restored then too.
+- **Only between sessions or with the panel open.** The button is disabled while the task is running. While a fill runs, **Start with juice**, **Resume task** and other rewards wait for it to finish.
+- **Logged, but not as a reward:** each run is saved as `pumpFillStart` and `pumpFill` events, with the mL, run time, speed and result.
 
 ### Physical juice button (wired to the Arduino)
 
