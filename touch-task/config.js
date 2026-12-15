@@ -19,13 +19,18 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.9.1',
+  appVersion: '0.11.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
   // time. The choice is remembered on the tablet and saved with each session.
   //   'anywhere' — the whole screen turns green; ANY touch on it gives juice
   //   'dot'      — touch the dot for juice (touches elsewhere are misses)
+  //   'releaseCue' — like 'buttonCueTouch' (touch anywhere), but juice only if
+  //                the finger is lifted within the release window (start
+  //                screen); longer holds give nothing, to discourage holding
+  //   'cueDotTouch' — like 'buttonCueTouch', but only a touch ON the dot (within
+  //                the hit radius, set on the start screen) gives juice
   //   'buttonCueTouch' — like 'buttonCue', but a touch anywhere ALSO gives juice
   //                and grows the dot (then touches pause for the inter-trial
   //                interval, set on the start screen)
@@ -67,6 +72,12 @@ const CONFIG = {
   cueBigRadiusPx: 300,      // the dot while juice is flowing
   cueGrowMs: 150,           // how fast it grows and shrinks (animation)
   cueMinBigMs: 600,         // stays big at least this long, even for a short dose
+  // Touch-the-cue-dot task: a touch counts if it lands within this distance
+  // of the dot's center (default only; set on the start screen).
+  cueHitRadiusPx: 80,
+  // Quick-release cue task: juice only if the finger is lifted within this
+  // many ms of touching down (default only; set on the start screen).
+  maxHoldMs: 800,
 
   // ---------------- Dot (the touch target, dot task only) ----------------
   dotRadiusPx: 60,          // radius of the visible dot (default; set on the start screen)
