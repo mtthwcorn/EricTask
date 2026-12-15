@@ -23,6 +23,12 @@
 //     shrinks back. Touches give no juice; they are counted. Each hand-given
 //     reward is saved as one trial record (outcome 'manualJuice').
 //
+//   QUICK-RELEASE CUE task: like the touch-or-button cue task (touch
+//     anywhere), but the juice comes on RELEASE, and only if the finger was
+//     lifted within the release window set on the start screen (default
+//     800 ms). Longer holds give nothing and are saved as 'holdTooLong'
+//     trials, to discourage long holds.
+//
 //   TOUCH-THE-CUE-DOT task: like the touch-or-button cue task below, but only
 //     a touch ON the dot, within the hit radius set on the start screen,
 //     gives juice. Touches farther away are counted as misses.
@@ -116,6 +122,9 @@ const els = {
   cueBig: $('cue-big'),
   cueHitRow: $('cue-hit-row'),
   cueHit: $('cue-hit'),
+  releaseRow: $('release-row'),
+  maxHold: $('max-hold'),
+  releaseNote: $('release-note'),
   sizeNote: $('size-note'),
   startJuiceBtn: $('start-juice-btn'),
   startPracticeBtn: $('start-practice-btn'),
@@ -219,7 +228,7 @@ let deviceSpeedPct = null; // the speed the Arduino last reported
 let fillPulse = null;      // a fill/empty run in progress (a Promise), or null
 
 function newCounts() {
-  return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, saveErrors: 0 };
+  return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, saveErrors: 0 };
 }
 
 // "20261110T140322" style compact time for IDs
@@ -269,6 +278,8 @@ function logEvent(type, detail) {
   for (const el of [els.itiMin, els.itiMax]) el.addEventListener('input', saveItiFields);
   loadSizeFields();
   for (const el of [els.dotDiameter, els.cueSmall, els.cueBig, els.cueHit]) el.addEventListener('input', saveSizeFields);
+  loadMaxHold();
+  els.maxHold.addEventListener('input', saveMaxHold);
 
   // Web Bluetooth only exists in Chrome (Android/desktop) on an https page.
   if (!window.isSecureContext || !navigator.bluetooth) {
@@ -335,7 +346,29 @@ function defaultItiMs(mode) {
 // (A function declaration, so it can be used during startup above.)
 function isCueMode(mode) { return mode === 'buttonCue' || isTouchCueMode(mode); }
 // The dot-cue tasks where a touch can also give juice.
-function isTouchCueMode(mode) { return mode === 'buttonCueTouch' || mode === 'cueDotTouch'; }
+function isTouchCueMode(mode) { return mode === 'buttonCueTouch' || mode === 'cueDotTouch' || mode === 'releaseCue'; }
+
+// ---------- Release window (quick-release cue task) ----------
+const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';
+function loadMaxHold() {
+  let v = CONFIG.maxHoldMs;
+  try { const saved = localStorage.getItem(MAX_HOLD_KEY); if (saved !== null) v = saved; } catch (e) { /* default */ }
+  els.maxHold.value = v;
+  readMaxHold();
+}
+function saveMaxHold() {
+  const r = readMaxHold();
+  if (r.ok) { try { localStorage.setItem(MAX_HOLD_KEY, String(r.ms)); } catch (e) { /* ignore */ } }
+}
+// Check the box. Returns { ok, ms, message }.
+function readMaxHold() {
+  const v = els.maxHold.value === '' ? NaN : Number(els.maxHold.value);
+  const ok = Number.isFinite(v) && v >= 50 && v <= 10000;
+  const message = ok ? `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`
+    : 'Release window: enter a number from 50 to 10000 ms.';
+  els.releaseNote.textContent = message;
+  return { ok, ms: ok ? Math.round(v) : CONFIG.maxHoldMs, message };
+}
 
 function loadItiFields() {
   let ms = defaultItiMs(els.taskMode.value);
@@ -394,6 +427,7 @@ function showSizeFields() {
   els.dotSizeRow.hidden = els.taskMode.value !== 'dot';
   els.cueSizeRow.hidden = !isCueMode(els.taskMode.value);
   els.cueHitRow.hidden = els.taskMode.value !== 'cueDotTouch';
+  els.releaseRow.hidden = els.taskMode.value !== 'releaseCue';
   readSizes();
 }
 
@@ -444,6 +478,9 @@ async function startSession(rewardMode) {
   saveItiFields();
   const sizeCheck = readSizes();
   if (!sizeCheck.ok) { els.startMsg.textContent = sizeCheck.message; return; }
+  const holdCheck = readMaxHold();
+  if (els.taskMode.value === 'releaseCue' && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
+  saveMaxHold();
   saveSizeFields();
   if (rewardMode === 'juice') {
     const problem = juiceProblem();
@@ -472,6 +509,7 @@ async function startSession(rewardMode) {
     cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // button-cue task, waiting
     cueBigDiameterPx: sizeCheck.sizes.cueBig,     // button-cue task, juice flowing
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
+    maxHoldMs: holdCheck.ms,                      // quick-release cue task: release window
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
     buttonDoseMs,                       // dose saved for the Arduino's physical button
@@ -662,6 +700,49 @@ function drawDot(x, y, r) {
   els.dot.hidden = false;
 }
 
+// Quick-release cue task: the finger being timed (null if none).
+let heldTouch = null;
+
+// Quick-release cue task: when the timed finger lifts, reward it if the hold
+// was short enough; otherwise save a 'holdTooLong' trial. A cancelled touch
+// (e.g. the system took over the gesture) counts as too long.
+function onTouchRelease(e) {
+  if (!heldTouch || e.pointerId !== heldTouch.pointerId) return;
+  const h = heldTouch;
+  heldTouch = null;
+  if (!session || session.taskMode !== 'releaseCue' || state !== 'cue') return;
+  if (cueTrial) { cueTrial.touchesDuringCue++; return; } // a hand reward started meanwhile: don't judge it
+  const holdMs = e.timeStamp - h.timeStamp;
+  if (e.type === 'pointerup' && holdMs <= session.maxHoldMs) {
+    touchReward(h, null, { holdMs, releasePerfMs: e.timeStamp });
+  } else {
+    saveHoldTooLong(h, e, holdMs);
+  }
+}
+els.arena.addEventListener('pointerup', onTouchRelease);
+els.arena.addEventListener('pointercancel', onTouchRelease);
+
+function saveHoldTooLong(h, e, holdMs) {
+  counts.holdTooLong++;
+  counts.miss++;
+  trialNum++;
+  const wall = Date.now(), perf = performance.now();
+  saveTrial({
+    sessionId: session.sessionId, subject: session.subject, trialNum,
+    taskMode: session.taskMode, outcome: 'holdTooLong', rewardMode: session.rewardMode,
+    rewardSource: 'touch', rewardStatus: 'none (held too long)',
+    trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
+    wallMinusPerfMs: wall - perf,
+    touchX: h.clientX, touchY: h.clientY, touchPerfMs: h.timeStamp, pointerType: h.pointerType,
+    releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
+    holdMs, maxHoldMs: session.maxHoldMs,
+    itiTouchesBefore: itiTouchCount,
+    screenW: window.innerWidth, screenH: window.innerHeight,
+    exported: 0,
+  });
+  itiTouchCount = 0;
+}
+
 // Every touch on the task area comes here.
 els.arena.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -673,8 +754,12 @@ els.arena.addEventListener('pointerdown', (e) => {
       if (d <= session.cueHitRadiusPx) touchReward(e, d);
       else { cueMissCount++; counts.miss++; }
     }
+    else if (session.taskMode === 'releaseCue' && performance.now() >= touchLockedUntil && !heldTouch) {
+      // Start timing the hold; the outcome is decided on release (below).
+      heldTouch = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType };
+    }
     else if (session.taskMode === 'buttonCueTouch' && performance.now() >= touchLockedUntil) touchReward(e);
-    else itiTouchCount++;                             // button-cue task, or during the interval
+    else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
     return;
   }
   if (state === 'dotOn' && current) {
@@ -1030,9 +1115,9 @@ document.addEventListener('keydown', (e) => {
 // One manual reward of the current mL per hit. Skipped (and logged) if the
 // pump isn't ready or a reward is already running: rewards never queue up.
 // Touch-or-button cue task: a touch gives juice (mL per hit) and grows the dot.
-async function touchReward(e, dist) {
+async function touchReward(e, dist, hold) {
   const touch = { touchX: e.clientX, touchY: e.clientY, touchPerfMs: e.timeStamp, pointerType: e.pointerType,
-    touchDistPx: dist ?? null };
+    touchDistPx: dist ?? null, holdMs: hold?.holdMs ?? null, releasePerfMs: hold?.releasePerfMs ?? null };
   touchLockedUntil = Infinity; // no second touch reward until this one has finished
   counts.hit++;
   if (session.rewardMode !== 'juice') { // practice: grow the dot, no juice
@@ -1262,6 +1347,9 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     touchPerfMs: touch?.touchPerfMs ?? null,
     pointerType: touch?.pointerType ?? null,
     touchDistPx: touch?.touchDistPx ?? null, // touch-the-cue-dot task: distance from the dot's center
+    holdMs: touch?.holdMs ?? null,               // quick-release cue task: how long the finger was down
+    releasePerfMs: touch?.releasePerfMs ?? null, // quick-release cue task: when it was lifted
+    maxHoldMs: session.taskMode === 'releaseCue' ? session.maxHoldMs : null,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     missesBefore: session.taskMode === 'cueDotTouch' ? cueMissCount : null, // touches outside the hit radius since the last reward
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
@@ -1321,6 +1409,7 @@ function finishCueTrial(note) {
 // Pause: stop everything (including the pump) and wait.
 function pauseTask() {
   runToken++;                                       // cancels any reward in progress
+  heldTouch = null;                                 // a hold in progress is not judged
   if (cueTrial) { if (!cueTrial.rewardStatus) cueTrial.rewardStatus = 'interrupted (task paused)'; finishCueTrial(); }
   if (state === 'dotOn') endTrial('aborted', null); // record the interrupted trial
   clearTimeout(itiTimer);
@@ -1622,6 +1711,7 @@ async function refreshAdminStatus() {
       ? `<b>Session:</b> ${session.sessionId} (${session.taskMode === 'anywhere' ? 'touch anywhere' : 'dot'}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
         `Trials ${trialNum}: ${c.hit} hit, ${c.miss} miss, ${c.timeout} timeout, ${c.aborted} aborted · ` +
         `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
+        (session.taskMode === 'releaseCue' ? ` · held too long ${c.holdTooLong}` : '') +
         (c.rewardFailures ? ` · <span class="warn">${c.rewardFailures} reward failures</span>` : '') +
         (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
       : '<b>No session running.</b><br>';

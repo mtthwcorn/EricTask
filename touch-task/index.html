@@ -33,6 +33,7 @@
       <option value="dot">Touch the dot</option>
       <option value="buttonCue">Button cue (dot grows when juice is given by hand)</option>
       <option value="buttonCueTouch">Touch or button cue (dot grows, juice on a touch or the button)</option>
+      <option value="releaseCue">Quick-release cue (touch anywhere, juice only if released quickly)</option>
       <option value="cueDotTouch">Touch the cue dot (dot grows, juice for touching the dot or the button)</option>
     </select>
     <label for="iti-min">Inter-trial interval (seconds)</label>
@@ -47,6 +48,11 @@
       <label for="cue-small">Dot size (pixels across)</label>
       waiting <input id="cue-small" type="number" min="10" max="3000" step="10" inputmode="numeric">
       while juice flows <input id="cue-big" type="number" min="10" max="3000" step="10" inputmode="numeric">
+    </div>
+    <div id="release-row" hidden>
+      <label for="max-hold">Release within (milliseconds)</label>
+      <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric">
+      <span id="release-note" class="hint"></span>
     </div>
     <div id="cue-hit-row" hidden>
       <label for="cue-hit">Hit radius (pixels from the dot's center)</label>
