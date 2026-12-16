@@ -256,7 +256,7 @@ juice_ml = trials.loc[trials.rewardStatus == "delivered", "rewardEstimatedMl"].s
    - A test checks that the two match, so Vercel refuses to deploy if they don't.
    - The build also fingerprints the files, so tablets update even if you forget to bump.
 3. Wait about 1 minute for the deployment to finish.
-4. On the tablet, on Wi-Fi: open the app, close it completely, and open it again. The version number on the start screen should change.
+4. On the tablet, on Wi-Fi, the app updates itself. While it's open (pinned is fine) it looks for a new version every 5 minutes and whenever it comes back to the foreground, and downloads it in the background. It then reloads itself on the start screen, but only when no session is running and the pump is disconnected. If the pump is connected, the start screen says **A new version is ready** with an **Update now** button (updating disconnects the pump; reconnect afterwards). A session is never interrupted: the update waits until it ends. The version number on the start screen shows when it's done. Set how often it looks with `updateCheckMinutes` in `config.js` (0 = only when the app is opened).
 
 **Keeping the pump code in sync:** if Block Fit's `game/ble.mjs` or `game/rewards.mjs` changes (for example, for new firmware), a test fails and the site won't deploy until you copy the new versions over `touch-task/ble.mjs` and `touch-task/rewards.mjs`. That way the task can never run a different pump protocol from Block Fit.
 

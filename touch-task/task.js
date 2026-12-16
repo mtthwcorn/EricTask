@@ -135,6 +135,8 @@ const els = {
   startJuiceBtn: $('start-juice-btn'),
   startPracticeBtn: $('start-practice-btn'),
   startMsg: $('start-msg'),
+  updateNote: $('update-note'),
+  updateBtn: $('update-btn'),
   startStatus: $('start-status'),
   startAdminBtn: $('start-admin-btn'),
   arena: $('arena'),
@@ -233,6 +235,7 @@ let audioCtx = null;       // for the reward tone
 let wakeLock = null;       // keeps the screen from turning off
 let clockTimer = null;     // updates the live clock in the panel
 let lastPumpPhase = 'offline';
+let updateReady = false;   // a new app version is installed; reload when idle (AUTOMATIC UPDATES)
 let manualPulse = null;    // a manual reward in progress (a Promise), or null
 let physicalStartPerf = null; // when a physical-button dose started, or null
 let buttonDoseMs = null;   // dose saved on the Arduino for its button (0 = off,
@@ -284,6 +287,8 @@ function logEvent(type, detail) {
 
   // Remember the last subject name and reward size between sessions.
   els.subjectInput.value = loadSetting('lastSubject') || '';
+  // Saved while typing too, so an automatic update's reload keeps it.
+  els.subjectInput.addEventListener('input', () => saveSetting('lastSubject', els.subjectInput.value.trim()));
   els.rewardMl.value = loadSetting(REWARD_ML_KEY) ?? CONFIG.defaultRewardMl;
   els.taskMode.value = loadSetting(TASK_MODE_KEY) || CONFIG.defaultTaskMode;
   els.pumpSpeed.value = loadSetting(PUMP_SPEED_KEY) || CONFIG.defaultPumpSpeedPct;
@@ -323,8 +328,10 @@ function logEvent(type, detail) {
   refreshPump();
 
   // Register the service worker: this is what makes the app work offline.
+  // It also installs new versions in the background (see AUTOMATIC UPDATES).
   if ('serviceWorker' in navigator) {
-    try { await navigator.serviceWorker.register('./sw.js'); }
+    watchForUpdates();
+    try { startUpdateChecks(await navigator.serviceWorker.register('./sw.js')); }
     catch (e) { console.error('Service worker registration failed', e); }
   }
 
@@ -654,6 +661,7 @@ async function endSession() {
   els.startScreen.hidden = false;
   els.startMsg.textContent = 'Session ended and saved.';
   refreshStartStatus();
+  applyUpdateIfIdle();
 }
 
 // Write the session record. Setting exported = 0 means "this record has
@@ -1273,6 +1281,7 @@ link.addEventListener('change', () => {
   }
   lastPumpPhase = phase;
   refreshPump();
+  if (phase === 'offline') applyUpdateIfIdle();
 });
 
 function refreshPump() {
@@ -1824,4 +1833,41 @@ async function refreshAdminStatus() {
       `Last export: ${s.lastExport}`;
   } catch (e) { els.adminStatus.textContent = 'Storage error: ' + e; }
   refreshPump();
+}
+
+// =============================================================================
+// AUTOMATIC UPDATES
+// =============================================================================
+// sw.js installs a new version in the background and takes over the page
+// ("controllerchange"). The page is still running the old code, so it
+// reloads itself, but only when that can't disturb anything: no session,
+// and the pump disconnected (a reload drops the Bluetooth link). Until then
+// the start screen offers "Update now".
+
+function watchForUpdates() {
+  // On the very first visit the service worker takes over a page that is
+  // already the newest version: nothing to reload for.
+  let controlled = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!controlled) { controlled = true; return; }
+    if (updateReady) return;
+    updateReady = true;
+    logEvent('updateReady', 'running v' + CONFIG.appVersion);
+    applyUpdateIfIdle();
+  });
+  els.updateBtn.addEventListener('click', () => { if (!session) location.reload(); });
+}
+
+function startUpdateChecks(registration) {
+  if (!(CONFIG.updateCheckMinutes > 0)) return;
+  const check = () => { if (!session && !updateReady) registration.update().catch(() => { /* offline */ }); };
+  setInterval(check, CONFIG.updateCheckMinutes * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+}
+
+function applyUpdateIfIdle() {
+  if (!updateReady) return;
+  const pumpConnected = link.phase !== 'offline';
+  els.updateNote.hidden = !!session || !pumpConnected;
+  if (!session && !pumpConnected) location.reload();
 }

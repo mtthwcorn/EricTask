@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.11.4',
+  appVersion: '0.11.5',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -113,6 +113,14 @@ const CONFIG = {
   // false = the task stops and waits for the experimenter on any pump problem.
   autoRecover: true,
   autoReconnectEveryMs: 5000,
+
+  // ---------------- Updates ----------------
+  // While the app is open on Wi-Fi, it looks for a new version this often
+  // (and whenever it comes back to the foreground). A new version is
+  // downloaded in the background and the app reloads itself to use it, but
+  // only on the start screen with the pump disconnected. Otherwise the start
+  // screen shows "Update now". Never during a session. 0 = don't look.
+  updateCheckMinutes: 5,
 
   // ---------------- Trial timing ----------------
   responseWindowMs: 5000,   // how long the dot stays up before a "timeout"
