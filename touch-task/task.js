@@ -126,6 +126,9 @@ const els = {
   maxHold: $('max-hold'),
   releaseNote: $('release-note'),
   sizeNote: $('size-note'),
+  dotColorRow: $('dot-color-row'),
+  dotColor: $('dot-color'),
+  dotColorSwatches: $('dot-color-swatches'),
   startJuiceBtn: $('start-juice-btn'),
   startPracticeBtn: $('start-practice-btn'),
   startMsg: $('start-msg'),
@@ -194,6 +197,9 @@ const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
 const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
 const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembered
+const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+let dotColors = { dot: CONFIG.dotColor, cue: CONFIG.cueColor }; // current choice per task
 
 // ---------- Task state ----------
 let session = null;        // the current session record (null = no session)
@@ -272,12 +278,19 @@ function logEvent(type, detail) {
     try { localStorage.setItem(TASK_MODE_KEY, els.taskMode.value); } catch (e) { /* ignore */ }
     loadItiFields(); // each task remembers its own interval
     showSizeFields();
+    showColorField(); // each task remembers its own dot color
     refreshPump();   // the fill/empty button belongs to one task only
   });
   loadItiFields();
   for (const el of [els.itiMin, els.itiMax]) el.addEventListener('input', saveItiFields);
   loadSizeFields();
   for (const el of [els.dotDiameter, els.cueSmall, els.cueBig, els.cueHit]) el.addEventListener('input', saveSizeFields);
+  loadColorFields();
+  els.dotColor.addEventListener('input', () => setDotColor(els.dotColor.value));
+  els.dotColorSwatches.addEventListener('click', (e) => {
+    const c = e.target.dataset && e.target.dataset.color;
+    if (c) setDotColor(c);
+  });
   loadMaxHold();
   els.maxHold.addEventListener('input', saveMaxHold);
 
@@ -436,6 +449,40 @@ function saveSizeFields() {
   if (r.ok) { try { localStorage.setItem(SIZES_KEY, JSON.stringify(r.sizes)); } catch (e) { /* ignore */ } }
 }
 
+// ---------- Dot colors (set on the start screen) ----------
+// "Touch the dot" has its own color; all the cue tasks share one. Both are
+// remembered on the tablet, and the color used is saved with each session.
+
+function colorKey(mode) { return mode === 'dot' ? 'dot' : isCueMode(mode) ? 'cue' : null; }
+
+function loadColorFields() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLORS_KEY)) || {};
+    for (const k of ['dot', 'cue']) if (HEX_COLOR.test(saved[k] || '')) dotColors[k] = saved[k];
+  } catch (e) { /* use defaults */ }
+  showColorField();
+}
+
+function showColorField() {
+  const k = colorKey(els.taskMode.value);
+  els.dotColorRow.hidden = !k;
+  if (k) els.dotColor.value = dotColors[k].toLowerCase();
+}
+
+function setDotColor(color) {
+  const k = colorKey(els.taskMode.value);
+  if (!k || !HEX_COLOR.test(color)) return;
+  dotColors[k] = color.toLowerCase();
+  els.dotColor.value = dotColors[k];
+  try { localStorage.setItem(COLORS_KEY, JSON.stringify(dotColors)); } catch (e) { /* ignore */ }
+}
+
+// Color for the current task's dot (null for touch-anywhere, which has no dot).
+function currentDotColor() {
+  const k = colorKey(els.taskMode.value);
+  return k ? dotColors[k] : null;
+}
+
 // Check the size boxes. Returns { ok, sizes: { dot, cueSmall, cueBig } (px across), message }.
 function readSizes() {
   const num = (el) => (el.value === '' ? NaN : Number(el.value));
@@ -507,6 +554,7 @@ async function startSession(rewardMode) {
     itiMs: iti.ms,                      // inter-trial interval used [min, max] ms
     dotDiameterPx: sizeCheck.sizes.dot,          // dot task
     cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // button-cue task, waiting
+    dotColor: currentDotColor(),        // dot color used (null: touch-anywhere)
     cueBigDiameterPx: sizeCheck.sizes.cueBig,     // button-cue task, juice flowing
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
     maxHoldMs: holdCheck.ms,                      // quick-release cue task: release window
@@ -693,7 +741,7 @@ function showDot() {
 function drawDot(x, y, r) {
   els.dot.style.transition = 'none'; // (the button-cue task animates the dot)
   els.dot.style.transform = 'none';
-  els.dot.style.background = CONFIG.dotColor;
+  els.dot.style.background = session?.dotColor || CONFIG.dotColor;
   els.dot.style.width = els.dot.style.height = `${2 * r}px`;
   els.dot.style.left = `${x - r}px`;
   els.dot.style.top = `${y - r}px`;
@@ -1316,7 +1364,7 @@ function startCueWaiting() {
   setArenaColor(CONFIG.backgroundColor);
   const r = session.cueBigDiameterPx / 2;
   els.dot.style.transition = 'none';
-  els.dot.style.background = CONFIG.cueColor;
+  els.dot.style.background = session?.dotColor || CONFIG.cueColor;
   els.dot.style.width = els.dot.style.height = `${2 * r}px`;
   els.dot.style.left = `${window.innerWidth / 2 - r}px`;
   els.dot.style.top = `${window.innerHeight / 2 - r}px`;

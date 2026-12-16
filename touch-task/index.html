@@ -59,6 +59,17 @@
       <input id="cue-hit" type="number" min="5" max="3000" step="5" inputmode="numeric">
     </div>
     <span id="size-note" class="hint"></span>
+    <div id="dot-color-row" hidden>
+      <label for="dot-color">Dot color</label>
+      <input id="dot-color" type="color">
+      <span id="dot-color-swatches">
+        <button type="button" class="swatch" data-color="#00ffff" style="background:#00ffff" aria-label="Cyan"></button>
+        <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff" aria-label="White"></button>
+        <button type="button" class="swatch" data-color="#00a651" style="background:#00a651" aria-label="Green"></button>
+        <button type="button" class="swatch" data-color="#ffff00" style="background:#ffff00" aria-label="Yellow"></button>
+        <button type="button" class="swatch" data-color="#ff0000" style="background:#ff0000" aria-label="Red"></button>
+      </span>
+    </div>
     <div id="pump-slot-start"></div>
     <button id="start-juice-btn" class="big">Start with juice</button>
     <button id="start-practice-btn">Start practice (no juice)</button>
