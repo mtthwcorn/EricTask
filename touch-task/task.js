@@ -14,6 +14,9 @@
 //       - quick release: the juice comes when the finger is LIFTED, and only
 //         if it was lifted within the release window (default 800 ms).
 //         Longer holds give nothing and are saved as 'holdTooLong' trials.
+//       - any release: the juice comes when the finger is LIFTED, however
+//         long it was held. A touch the system cancels gives nothing and is
+//         saved as a 'touchCancelled' trial.
 //     After each reward, touches are counted but not rewarded for the
 //     inter-trial interval set on the start screen (the dot is faded then).
 //     Touch rewards are saved with outcome 'touchJuice'.
@@ -193,7 +196,8 @@ const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembere
 // The three tasks (see "Which task" below), and their names for the panel.
 const TASK_MODES = ['touchAnywhere', 'buttonCue', 'cueDotTouch'];
 const TASK_NAMES = { touchAnywhere: 'touch anywhere', buttonCue: 'button cue', cueDotTouch: 'touch the cue dot' };
-const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task: 'quick' or 'none', remembered
+const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task: 'none', 'quick' or 'any', remembered
+const RELEASE_MODES = ['none', 'quick', 'any'];
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
 const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
 const ITI_OPACITY_KEY = 'nhp-touch-task-iti-opacity';     // cue dot opacity during the interval, remembered
@@ -376,6 +380,8 @@ function isTouchCueMode(mode) { return mode === 'touchAnywhere' || mode === 'cue
 function quickReleaseChosen() { return els.taskMode.value === 'touchAnywhere' && els.releaseMode.value === 'quick'; }
 // During a session: does a touch pay only on a quick release?
 function isQuickRelease() { return !!session && session.taskMode === 'touchAnywhere' && session.quickRelease; }
+// During a session: does a touch pay only when the finger is lifted (quick or any release)?
+function needsRelease() { return !!session && session.taskMode === 'touchAnywhere' && (session.releaseMode === 'quick' || session.releaseMode === 'any'); }
 
 // Restore the remembered task. v0.12 merged 'buttonCueTouch' and
 // 'releaseCue' into 'touchAnywhere' (with the release option), and removed
@@ -390,7 +396,8 @@ function loadTaskChoice() {
     mode = 'touchAnywhere';
   }
   els.taskMode.value = TASK_MODES.includes(mode) ? mode : CONFIG.defaultTaskMode;
-  els.releaseMode.value = loadSetting(RELEASE_MODE_KEY) === 'quick' ? 'quick' : 'none';
+  const release = loadSetting(RELEASE_MODE_KEY);
+  els.releaseMode.value = RELEASE_MODES.includes(release) ? release : 'none';
 }
 
 // ---------- Release (touch-anywhere task) ----------
@@ -406,7 +413,8 @@ function saveMaxHold() {
 function readMaxHold() {
   const v = fieldNumber(els.maxHold);
   const ok = Number.isFinite(v) && v >= 50 && v <= 10000;
-  const message = !quickReleaseChosen() ? 'Juice as soon as a finger touches the screen.'
+  const message = els.releaseMode.value === 'any' ? 'Juice when the finger is lifted, however long it was held.'
+    : !quickReleaseChosen() ? 'Juice as soon as a finger touches the screen.'
     : ok ? `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`
     : 'Release window: enter a number from 50 to 10000 ms.';
   els.releaseNote.textContent = message;
@@ -575,6 +583,7 @@ async function startSession(rewardMode) {
     subject,
     appVersion: CONFIG.appVersion,
     taskMode: els.taskMode.value,       // 'touchAnywhere', 'buttonCue' or 'cueDotTouch'
+    releaseMode: els.taskMode.value === 'touchAnywhere' ? els.releaseMode.value : null, // 'none', 'quick' or 'any'
     quickRelease: quickReleaseChosen(), // touch-anywhere task: juice only on a quick release
     itiMs: iti.ms,                      // inter-trial interval used [min, max] ms
     cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // the dot while waiting
@@ -668,42 +677,44 @@ async function saveSession() {
 
 function setArenaColor(color) { els.arena.style.background = color; }
 
-// Quick-release cue task: the finger being timed (null if none).
+// Quick/any-release touch-anywhere task: the finger being timed (null if none).
 let heldTouch = null;
 
-// Quick-release cue task: when the timed finger lifts, reward it if the hold
-// was short enough; otherwise save a 'holdTooLong' trial. A cancelled touch
-// (e.g. the system took over the gesture) counts as too long.
+// Quick/any-release: when the timed finger lifts, reward it (quick release:
+// only if the hold was short enough, otherwise save a 'holdTooLong' trial).
+// A cancelled touch (e.g. the system took over the gesture) gives nothing:
+// too long for quick release, a 'touchCancelled' trial for any release.
 function onTouchRelease(e) {
   if (!heldTouch || e.pointerId !== heldTouch.pointerId) return;
   const h = heldTouch;
   heldTouch = null;
-  if (!isQuickRelease() || state !== 'cue') return;
+  if (!needsRelease() || state !== 'cue') return;
   if (cueTrial) { cueTrial.touchesDuringCue++; return; } // a hand reward started meanwhile: don't judge it
   const holdMs = e.timeStamp - h.timeStamp;
-  if (e.type === 'pointerup' && holdMs <= session.maxHoldMs) {
+  if (e.type === 'pointerup' && (!isQuickRelease() || holdMs <= session.maxHoldMs)) {
     touchReward(h, null, { holdMs, releasePerfMs: e.timeStamp });
   } else {
-    saveHoldTooLong(h, e, holdMs);
+    saveUnrewardedHold(h, e, holdMs);
   }
 }
 els.arena.addEventListener('pointerup', onTouchRelease);
 els.arena.addEventListener('pointercancel', onTouchRelease);
 
-function saveHoldTooLong(h, e, holdMs) {
-  counts.holdTooLong++;
+function saveUnrewardedHold(h, e, holdMs) {
+  const quick = isQuickRelease();
+  if (quick) counts.holdTooLong++;
   counts.miss++;
   trialNum++;
   const wall = Date.now(), perf = performance.now();
   saveTrial({
     sessionId: session.sessionId, subject: session.subject, trialNum,
-    taskMode: session.taskMode, outcome: 'holdTooLong', rewardMode: session.rewardMode,
-    rewardSource: 'touch', rewardStatus: 'none (held too long)',
+    taskMode: session.taskMode, outcome: quick ? 'holdTooLong' : 'touchCancelled', rewardMode: session.rewardMode,
+    rewardSource: 'touch', rewardStatus: quick ? 'none (held too long)' : 'none (touch cancelled by the system)',
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
     wallMinusPerfMs: wall - perf,
     touchX: h.clientX, touchY: h.clientY, touchPerfMs: h.timeStamp, pointerType: h.pointerType,
     releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
-    holdMs, quickRelease: true, maxHoldMs: session.maxHoldMs,
+    holdMs, releaseMode: session.releaseMode, quickRelease: quick, maxHoldMs: quick ? session.maxHoldMs : null,
     itiTouchesBefore: itiTouchCount,
     screenW: window.innerWidth, screenH: window.innerHeight,
     exported: 0,
@@ -722,11 +733,11 @@ els.arena.addEventListener('pointerdown', (e) => {
       if (d <= session.cueHitRadiusPx) touchReward(e, d);
       else { cueMissCount++; counts.miss++; }
     }
-    else if (isQuickRelease() && performance.now() >= touchLockedUntil && !heldTouch) {
+    else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) {
       // Start timing the hold; the outcome is decided on release (below).
       heldTouch = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType };
     }
-    else if (session.taskMode === 'touchAnywhere' && !isQuickRelease() && performance.now() >= touchLockedUntil) touchReward(e);
+    else if (session.taskMode === 'touchAnywhere' && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e);
     else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
   }
 });
@@ -1178,8 +1189,9 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     touchPerfMs: touch?.touchPerfMs ?? null,
     pointerType: touch?.pointerType ?? null,
     touchDistPx: touch?.touchDistPx ?? null, // touch-the-cue-dot task: distance from the dot's center
-    holdMs: touch?.holdMs ?? null,               // quick-release cue task: how long the finger was down
-    releasePerfMs: touch?.releasePerfMs ?? null, // quick-release cue task: when it was lifted
+    holdMs: touch?.holdMs ?? null,               // quick/any release: how long the finger was down
+    releasePerfMs: touch?.releasePerfMs ?? null, // quick/any release: when it was lifted
+    releaseMode: session.taskMode === 'touchAnywhere' ? session.releaseMode : null,
     quickRelease: session.taskMode === 'touchAnywhere' ? session.quickRelease : null,
     maxHoldMs: isQuickRelease() ? session.maxHoldMs : null,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
@@ -1538,7 +1550,7 @@ async function refreshAdminStatus() {
     const s = await storageSummary();
     const c = counts;
     const sessionLine = session
-      ? `<b>Session:</b> ${session.sessionId} (${TASK_NAMES[session.taskMode] || session.taskMode}${session.quickRelease ? ', quick release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
+      ? `<b>Session:</b> ${session.sessionId} (${TASK_NAMES[session.taskMode] || session.taskMode}${session.quickRelease ? ', quick release' : session.releaseMode === 'any' ? ', any release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
         `Trials ${trialNum}: ${c.hit} touch rewards, ${c.miss} misses · ` +
         `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
         (session.quickRelease ? ` · held too long ${c.holdTooLong}` : '') +
