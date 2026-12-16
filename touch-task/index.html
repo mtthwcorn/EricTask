@@ -31,7 +31,7 @@
     <select id="task-mode">
       <option value="touchAnywhere">Touch anywhere (dot grows, juice on a touch or the button)</option>
       <option value="buttonCue">Button cue (dot grows when juice is given by hand)</option>
-      <option value="cueDotTouch">Touch the cue dot (dot grows, juice for touching the dot or the button)</option>
+      <option value="cueDotTouch">Touch the cue dot (touch the dot and let go for juice, or the button)</option>
     </select>
     <label for="iti-min">Inter-trial interval (seconds)</label>
     <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
@@ -55,8 +55,9 @@
       <span id="release-note" class="hint"></span>
     </div>
     <div id="iti-opacity-row" hidden>
-      <label for="iti-opacity">Dot opacity during the interval (%)</label>
-      <input id="iti-opacity" type="number" min="0" max="100" step="5" inputmode="numeric">
+      <label for="iti-opacity">Dot opacity (%)</label>
+      <span id="pre-touch-opacity-box" hidden>before touch <input id="pre-touch-opacity" type="number" min="0" max="100" step="5" inputmode="numeric" aria-label="Dot opacity before a touch (%)"></span>
+      during the interval <input id="iti-opacity" type="number" min="0" max="100" step="5" inputmode="numeric" aria-label="Dot opacity during the interval (%)">
       <span id="iti-opacity-note" class="hint"></span>
     </div>
     <div id="cue-hit-row" hidden>

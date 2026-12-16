@@ -24,9 +24,11 @@
 //   BUTTON-CUE task (classical pairing, experimenter-driven): juice only by
 //     hand. Touches give no juice; they are counted.
 //
-//   TOUCH-THE-CUE-DOT task: like touch anywhere (no release needed), but only
-//     a touch ON the dot, within the hit radius set on the start screen,
-//     gives juice. Touches farther away are counted as misses.
+//   TOUCH-THE-CUE-DOT task: the dot waits faded (the pre-touch opacity set on
+//     the start screen). A touch ON the dot, within the hit radius, brings it
+//     to full opacity; when that finger is LIFTED (however long it was held),
+//     juice is given and the dot grows. Touches farther away are counted as
+//     misses. A touch the system cancels gives nothing ('touchCancelled').
 //
 //   In all three, juice given by hand (the Arduino's physical button, the
 //   volume keys, or the panel's "Give one reward now") also grows the dot,
@@ -119,6 +121,8 @@ const els = {
   releaseNote: $('release-note'),
   itiOpacityRow: $('iti-opacity-row'),
   itiOpacity: $('iti-opacity'),
+  preTouchOpacity: $('pre-touch-opacity'),
+  preTouchOpacityBox: $('pre-touch-opacity-box'),
   itiOpacityNote: $('iti-opacity-note'),
   sizeNote: $('size-note'),
   dotColor: $('dot-color'),
@@ -201,6 +205,7 @@ const RELEASE_MODES = ['none', 'quick', 'any'];
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
 const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
 const ITI_OPACITY_KEY = 'nhp-touch-task-iti-opacity';     // cue dot opacity during the interval, remembered
+const PRE_TOUCH_OPACITY_KEY = 'nhp-touch-task-pre-touch-opacity'; // touch-the-cue-dot: opacity before a touch, remembered
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 // Remembered settings. localStorage can throw (storage off, private mode);
@@ -304,7 +309,7 @@ function logEvent(type, detail) {
   loadMaxHold();
   els.maxHold.addEventListener('input', saveMaxHold);
   loadItiOpacity();
-  els.itiOpacity.addEventListener('input', saveItiOpacity);
+  for (const el of [els.itiOpacity, els.preTouchOpacity]) el.addEventListener('input', saveItiOpacity);
 
   // Web Bluetooth only exists in Chrome (Android/desktop) on an https page.
   if (!window.isSecureContext || !navigator.bluetooth) {
@@ -380,8 +385,13 @@ function isTouchCueMode(mode) { return mode === 'touchAnywhere' || mode === 'cue
 function quickReleaseChosen() { return els.taskMode.value === 'touchAnywhere' && els.releaseMode.value === 'quick'; }
 // During a session: does a touch pay only on a quick release?
 function isQuickRelease() { return !!session && session.taskMode === 'touchAnywhere' && session.quickRelease; }
-// During a session: does a touch pay only when the finger is lifted (quick or any release)?
-function needsRelease() { return !!session && session.taskMode === 'touchAnywhere' && (session.releaseMode === 'quick' || session.releaseMode === 'any'); }
+// During a session: does a touch pay only when the finger is lifted? (Touch
+// anywhere with quick or any release; touch the cue dot always, any release.)
+function needsRelease() {
+  if (!session) return false;
+  if (session.taskMode === 'cueDotTouch') return true;
+  return session.taskMode === 'touchAnywhere' && (session.releaseMode === 'quick' || session.releaseMode === 'any');
+}
 
 // Restore the remembered task. v0.12 merged 'buttonCueTouch' and
 // 'releaseCue' into 'touchAnywhere' (with the release option), and removed
@@ -421,25 +431,33 @@ function readMaxHold() {
   return { ok, ms: ok ? Math.round(v) : CONFIG.maxHoldMs, message };
 }
 
-// ---------- Dot opacity during the interval (touch-cue tasks) ----------
+// ---------- Dot opacity: before a touch and during the interval ----------
+// (During the interval: touch tasks. Before a touch: touch the cue dot.)
 function loadItiOpacity() {
   els.itiOpacity.value = loadSetting(ITI_OPACITY_KEY) ?? CONFIG.cueItiOpacityPct;
+  els.preTouchOpacity.value = loadSetting(PRE_TOUCH_OPACITY_KEY) ?? CONFIG.cuePreTouchOpacityPct;
   readItiOpacity();
 }
 function saveItiOpacity() {
   const r = readItiOpacity();
-  if (r.ok) saveSetting(ITI_OPACITY_KEY, String(r.pct));
+  if (!r.ok) return;
+  saveSetting(ITI_OPACITY_KEY, String(r.pct));
+  saveSetting(PRE_TOUCH_OPACITY_KEY, String(r.prePct));
 }
-// Check the box. Returns { ok, pct, message }.
+// Check both boxes. Returns { ok, pct (interval), prePct (before a touch), message }.
 function readItiOpacity() {
-  const v = fieldNumber(els.itiOpacity);
-  const ok = Number.isFinite(v) && v >= 0 && v <= 100;
-  const message = !ok ? 'Dot opacity: enter a number from 0 to 100.'
+  const pctOk = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
+  const v = fieldNumber(els.itiOpacity), pre = fieldNumber(els.preTouchOpacity);
+  const dotTask = els.taskMode.value === 'cueDotTouch';
+  const ok = pctOk(v) && (!dotTask || pctOk(pre));
+  const message = !ok ? 'Dot opacity: enter numbers from 0 to 100.'
+    : dotTask ? `The dot is ${pre}% opaque until touched, 100% while held, then ${v}% during the interval.`
     : v >= 100 ? 'The dot looks the same during the interval.'
     : v <= 0 ? 'The dot disappears during the interval.'
     : `The dot is ${v}% opaque during the interval, then back to 100%.`;
   els.itiOpacityNote.textContent = message;
-  return { ok, pct: ok ? Math.round(v) : CONFIG.cueItiOpacityPct, message };
+  return { ok, pct: pctOk(v) ? Math.round(v) : CONFIG.cueItiOpacityPct,
+    prePct: pctOk(pre) ? Math.round(pre) : CONFIG.cuePreTouchOpacityPct, message };
 }
 
 function loadItiFields() {
@@ -495,7 +513,9 @@ function showSizeFields() {
   els.releaseRow.hidden = els.taskMode.value !== 'touchAnywhere';
   els.maxHoldBox.hidden = !quickReleaseChosen();
   els.itiOpacityRow.hidden = !isTouchCueMode(els.taskMode.value);
+  els.preTouchOpacityBox.hidden = els.taskMode.value !== 'cueDotTouch';
   readMaxHold();
+  readItiOpacity();
   readSizes();
 }
 
@@ -592,6 +612,7 @@ async function startSession(rewardMode) {
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
     maxHoldMs: quickReleaseChosen() ? holdCheck.ms : null, // quick release: release window
     cueItiOpacityPct: opacityCheck.pct,           // touch-cue tasks: dot opacity during the interval
+    cuePreTouchOpacityPct: els.taskMode.value === 'cueDotTouch' ? opacityCheck.prePct : null, // touch the cue dot: before a touch
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
     buttonDoseMs,                       // dose saved for the Arduino's physical button
@@ -692,10 +713,11 @@ function onTouchRelease(e) {
   if (cueTrial) { cueTrial.touchesDuringCue++; return; } // a hand reward started meanwhile: don't judge it
   const holdMs = e.timeStamp - h.timeStamp;
   if (e.type === 'pointerup' && (!isQuickRelease() || holdMs <= session.maxHoldMs)) {
-    touchReward(h, null, { holdMs, releasePerfMs: e.timeStamp });
+    touchReward(h, h.distPx, { holdMs, releasePerfMs: e.timeStamp });
   } else {
     saveUnrewardedHold(h, e, holdMs);
   }
+  showDotOpacity(); // touch the cue dot: back to the pre-touch opacity unless it grew
 }
 els.arena.addEventListener('pointerup', onTouchRelease);
 els.arena.addEventListener('pointercancel', onTouchRelease);
@@ -713,6 +735,7 @@ function saveUnrewardedHold(h, e, holdMs) {
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
     wallMinusPerfMs: wall - perf,
     touchX: h.clientX, touchY: h.clientY, touchPerfMs: h.timeStamp, pointerType: h.pointerType,
+    touchDistPx: h.distPx ?? null, hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
     holdMs, releaseMode: session.releaseMode, quickRelease: quick, maxHoldMs: quick ? session.maxHoldMs : null,
     itiTouchesBefore: itiTouchCount,
@@ -722,21 +745,24 @@ function saveUnrewardedHold(h, e, holdMs) {
   itiTouchCount = 0;
 }
 
+// Start timing a hold; the outcome is decided on release (onTouchRelease).
+function holdTouch(e, distPx) {
+  heldTouch = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType, distPx };
+}
+
 // Every touch on the task area comes here.
 els.arena.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (state === 'cue') {
     if (cueTrial) cueTrial.touchesDuringCue++;       // dot already big: just count it
-    else if (session.taskMode === 'cueDotTouch' && performance.now() >= touchLockedUntil) {
-      // Only a touch within the hit radius of the dot's center counts.
+    else if (session.taskMode === 'cueDotTouch' && performance.now() >= touchLockedUntil && !heldTouch) {
+      // Only a touch within the hit radius of the dot's center counts. It
+      // brings the dot to full opacity; juice comes on release (above).
       const d = Math.hypot(e.clientX - window.innerWidth / 2, e.clientY - window.innerHeight / 2);
-      if (d <= session.cueHitRadiusPx) touchReward(e, d);
+      if (d <= session.cueHitRadiusPx) { holdTouch(e, d); showDotOpacity(); }
       else { cueMissCount++; counts.miss++; }
     }
-    else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) {
-      // Start timing the hold; the outcome is decided on release (below).
-      heldTouch = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType };
-    }
+    else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) holdTouch(e);
     else if (session.taskMode === 'touchAnywhere' && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e);
     else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
   }
@@ -950,7 +976,7 @@ async function touchReward(e, dist, hold) {
     return;
   }
   await giveManualReward('touch', touch);
-  if (!cueTrial && touchLockedUntil === Infinity) touchLockedUntil = 0; // (reward was skipped)
+  if (!cueTrial && touchLockedUntil === Infinity) { touchLockedUntil = 0; showDotOpacity(); } // (reward was skipped)
 }
 
 async function giveManualReward(source, touch) {
@@ -1135,19 +1161,27 @@ let cueMissCount = 0;     // touch-the-cue-dot task: touches outside the hit rad
 let cueShrinkTimer = null;
 let cueItiTimer = null;   // touch-cue tasks: ends the faded dot of the inter-trial interval
 
-// Touch-cue tasks: fade the dot (session.cueItiOpacityPct) while touches
-// don't pay, and bring it back to full when they pay again. ms <= 0 = no interval.
+// The dot's opacity: full while big or held; session.cueItiOpacityPct during
+// the interval (touch tasks); otherwise session.cuePreTouchOpacityPct while
+// waiting for a touch (touch the cue dot) or full.
+function showDotOpacity() {
+  let pct = 100;
+  if (session && !cueTrial && !heldTouch && touchLockedUntil !== Infinity) { // (Infinity: a touch reward is starting)
+    if (cueItiTimer) pct = session.cueItiOpacityPct ?? 100;
+    else if (session.taskMode === 'cueDotTouch') pct = session.cuePreTouchOpacityPct ?? 100;
+  }
+  els.dot.style.opacity = pct >= 100 ? '' : String(pct / 100);
+}
+// Touch-cue tasks: the interval (ms) while touches don't pay. ms <= 0 = none.
 function showCueIti(ms) {
-  endCueIti();
-  const pct = session?.cueItiOpacityPct ?? 100;
-  if (!(ms > 0) || pct >= 100) return;
-  els.dot.style.opacity = String(pct / 100);
-  cueItiTimer = setTimeout(endCueIti, ms);
+  clearTimeout(cueItiTimer);
+  cueItiTimer = ms > 0 ? setTimeout(endCueIti, ms) : null;
+  showDotOpacity();
 }
 function endCueIti() {
   clearTimeout(cueItiTimer);
   cueItiTimer = null;
-  els.dot.style.opacity = '';
+  showDotOpacity();
 }
 
 function startCueWaiting() {

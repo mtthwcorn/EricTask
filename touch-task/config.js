@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.12.2',
+  appVersion: '0.12.3',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -43,6 +43,10 @@ const CONFIG = {
   // touches don't pay, in percent (0 = invisible, 100 = unchanged). It returns
   // to full opacity when touches pay again. (DEFAULT ONLY: set on the start screen.)
   cueItiOpacityPct: 30,
+  // Touch the cue dot: the dot's opacity while it waits for a touch, in
+  // percent. A touch on the dot brings it to 100% until the finger is lifted.
+  // (DEFAULT ONLY: set on the start screen.)
+  cuePreTouchOpacityPct: 50,
   // (Dot sizes are set on the start screen, in pixels across; these radii are
   // only the first-time defaults. The values used are saved with each session.)
   cueSmallRadiusPx: 40,     // the dot while waiting

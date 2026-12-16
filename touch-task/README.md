@@ -2,9 +2,9 @@
 
 This is a touch task that runs fully offline on an Android tablet. A small dot sits in the middle of a black screen and grows big while juice flows. It has three tasks:
 
-- **Touch anywhere**: any touch gives juice. Choose whether the finger must be lifted quickly (**quick release**) or not.
+- **Touch anywhere**: any touch gives juice. Choose whether the finger must be lifted quickly (**quick release**), lifted at any time (**any release**), or not at all.
 - **Button cue**: juice is given by hand only, and the dot shows it.
-- **Touch the cue dot**: only touches on the dot give juice.
+- **Touch the cue dot**: touching the dot and letting go gives juice.
 
 Rewards with juice from the lab's Bluetooth Arduino pump, using the same protocol as the Block Fit game. Every trial is saved on the tablet as soon as it ends. You export the data to files whenever you choose.
 
@@ -79,13 +79,15 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 
      Sessions and trials save the choice as `releaseMode` (`none`, `quick` or `any`) and as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`.
    - **Button cue (dot grows when juice is given by hand)**: whenever you give juice by hand, the dot grows big while the juice flows, then shrinks back. That includes the physical button wired to the Arduino, the volume buttons, and **Give one reward now** in the panel. Touches give no juice; they're only counted. Use **Start with juice** so the tablet is connected to the pump: it can only see physical-button presses while connected. The inter-trial interval isn't used.
-   - **Touch the cue dot (dot grows, juice for touching the dot or the button)**: like Touch anywhere (no release needed), but only a touch **on the dot** gives juice: within the **hit radius**, in pixels from the dot's center, set on the start screen (default 80; the waiting dot is 80 across, so 80 reaches 40 px beyond its edge). The note under the box says how far beyond the dot's edge touches count. Touches farther away are counted as misses and give nothing. Each touch reward records how far from the center the touch was (`touchDistPx`), the hit radius (`hitRadiusPx`), and how many misses came before it (`missesBefore`). The session saves the hit radius as `cueHitRadiusPx`.
+   - **Touch the cue dot (touch the dot and let go for juice, or the button)**: the dot waits **faded** (the *before touch* opacity, below). A touch **on the dot** brings it to full opacity, and when that finger is **lifted** (however long it was held) the juice starts and the dot grows. Only touches within the **hit radius** count: in pixels from the dot's center, set on the start screen (default 80; the waiting dot is 80 across, so 80 reaches 40 px beyond its edge). The note under the box says how far beyond the dot's edge touches count. Touches farther away are counted as misses and give nothing. Each touch reward records how far from the center the touch was (`touchDistPx`), the hit radius (`hitRadiusPx`), how many misses came before it (`missesBefore`), how long the finger was down (`holdMs`) and when it was lifted (`releasePerfMs`). A touch on the dot that the system cancels gives nothing, and the dot fades again; it's saved with `outcome` = `touchCancelled`. Only one finger is timed at a time. The session saves the hit radius as `cueHitRadiusPx`. (Before v0.12.3, this task gave juice as soon as the dot was touched.)
 
    In all three tasks:
    - The dot stays big for at least 0.6 s, even for a short dose. Set both sizes on the start screen under **Dot size (pixels across)**: *waiting* (default 80) and *while juice flows* (default 600).
    - Hand rewards (the physical button, the volume buttons and the panel button) work at any time and grow the dot. They're saved with `outcome` = `manualJuice`; touch rewards with `outcome` = `touchJuice` and the touch position (`touchX`, `touchY`). In a practice session, touches make the dot grow without juice.
    - **Inter-trial interval** (touch tasks): after each reward, touches are counted but don't give juice for the interval set on the start screen (default 1 s), and touches while the dot is big don't give juice either. Type the same number twice for a fixed interval (for example 1 to 1), or two numbers for a random interval between them (for example 1 to 3). Each task remembers its own value, and each session saves it as `itiMs`. Each touch trial records the interval that followed it as `itiAfterMs`. Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
-   - **Dot opacity during the interval (%)** (touch tasks): the small dot is faded during the interval, and returns to full opacity when a touch will pay again. 0 hides the dot, 100 leaves it unchanged (default 30). The tablet remembers it, and each session saves it as `cueItiOpacityPct`.
+   - **Dot opacity (%)** (touch tasks), two boxes on one line, from 0 (hidden) to 100 (unchanged). The tablet remembers both.
+     - **during the interval**: the small dot is faded during the interval, and comes back when a touch will pay again (default 30). Each session saves it as `cueItiOpacityPct`.
+     - **before touch** (Touch the cue dot only): the dot's opacity while it waits for a touch; it goes to 100% while a finger holds it (default 50). Each session saves it as `cuePreTouchOpacityPct`.
 
    The choice is remembered for next time and saved with each session. Dot sizes are remembered too; the note under them shows the screen's size in pixels for reference. Each session saves the sizes it used (`cueSmallDiameterPx`, `cueBigDiameterPx`).
 
@@ -211,7 +213,7 @@ Each check stores `offsetMs`, which is tablet time minus reference time (positiv
 
 ### Trial fields (CSV columns)
 
-Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice` for juice given by hand. A quick-release touch held too long is a `holdTooLong` record; an any-release touch the system cancelled is a `touchCancelled` record.
+Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice` for juice given by hand. A quick-release touch held too long is a `holdTooLong` record; an any-release or cue-dot touch the system cancelled is a `touchCancelled` record.
 
 | Field | Meaning |
 |---|---|
@@ -224,7 +226,7 @@ Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice
 | `rewardSource` | `touch`, `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |
 | `touchX`, `touchY`, `touchPerfMs`, `pointerType` | Where and when the rewarded touch was, in CSS pixels from the top-left corner |
 | `touchDistPx`, `hitRadiusPx`, `missesBefore` | Touch the cue dot: distance from the dot's center, the hit radius, and misses since the last reward |
-| `holdMs`, `releasePerfMs`, `maxHoldMs` | Quick and any release: how long the finger was down and when it was lifted; quick release also has the release window |
+| `holdMs`, `releasePerfMs`, `maxHoldMs` | Quick and any release, and Touch the cue dot: how long the finger was down and when it was lifted; quick release also has the release window |
 | `rewardStartPerfMs`, `rewardEndPerfMs` | When the juice started and stopped. For the physical button, this is when the tablet *saw* the pump start, a few hundredths of a second after the press. |
 | `rewardDurationMs` | Pump run time |
 | `rewardEstimatedMl` | Run time × 90 mL/min × speed. This is an **estimate**, not measured flow |
