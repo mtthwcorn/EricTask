@@ -125,6 +125,9 @@ const els = {
   releaseRow: $('release-row'),
   maxHold: $('max-hold'),
   releaseNote: $('release-note'),
+  itiOpacityRow: $('iti-opacity-row'),
+  itiOpacity: $('iti-opacity'),
+  itiOpacityNote: $('iti-opacity-note'),
   sizeNote: $('size-note'),
   dotColorRow: $('dot-color-row'),
   dotColor: $('dot-color'),
@@ -199,6 +202,7 @@ const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
 const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembered
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
 const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
+const ITI_OPACITY_KEY = 'nhp-touch-task-iti-opacity';     // cue dot opacity during the interval, remembered
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 // Remembered settings. localStorage can throw (storage off, private mode);
@@ -303,6 +307,8 @@ function logEvent(type, detail) {
   });
   loadMaxHold();
   els.maxHold.addEventListener('input', saveMaxHold);
+  loadItiOpacity();
+  els.itiOpacity.addEventListener('input', saveItiOpacity);
 
   // Web Bluetooth only exists in Chrome (Android/desktop) on an https page.
   if (!window.isSecureContext || !navigator.bluetooth) {
@@ -390,6 +396,27 @@ function readMaxHold() {
   return { ok, ms: ok ? Math.round(v) : CONFIG.maxHoldMs, message };
 }
 
+// ---------- Dot opacity during the interval (touch-cue tasks) ----------
+function loadItiOpacity() {
+  els.itiOpacity.value = loadSetting(ITI_OPACITY_KEY) ?? CONFIG.cueItiOpacityPct;
+  readItiOpacity();
+}
+function saveItiOpacity() {
+  const r = readItiOpacity();
+  if (r.ok) saveSetting(ITI_OPACITY_KEY, String(r.pct));
+}
+// Check the box. Returns { ok, pct, message }.
+function readItiOpacity() {
+  const v = fieldNumber(els.itiOpacity);
+  const ok = Number.isFinite(v) && v >= 0 && v <= 100;
+  const message = !ok ? 'Dot opacity: enter a number from 0 to 100.'
+    : v >= 100 ? 'The dot looks the same during the interval.'
+    : v <= 0 ? 'The dot disappears during the interval.'
+    : `The dot is ${v}% opaque during the interval, then back to 100%.`;
+  els.itiOpacityNote.textContent = message;
+  return { ok, pct: ok ? Math.round(v) : CONFIG.cueItiOpacityPct, message };
+}
+
 function loadItiFields() {
   const saved = loadJSON(itiKey(els.taskMode.value));
   const ms = Array.isArray(saved) && saved.length === 2 ? saved : defaultItiMs(els.taskMode.value);
@@ -445,6 +472,7 @@ function showSizeFields() {
   els.cueSizeRow.hidden = !isCueMode(els.taskMode.value);
   els.cueHitRow.hidden = els.taskMode.value !== 'cueDotTouch';
   els.releaseRow.hidden = els.taskMode.value !== 'releaseCue';
+  els.itiOpacityRow.hidden = !isTouchCueMode(els.taskMode.value);
   readSizes();
 }
 
@@ -530,6 +558,9 @@ async function startSession(rewardMode) {
   const holdCheck = readMaxHold();
   if (els.taskMode.value === 'releaseCue' && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
   saveMaxHold();
+  const opacityCheck = readItiOpacity();
+  if (isTouchCueMode(els.taskMode.value) && !opacityCheck.ok) { els.startMsg.textContent = opacityCheck.message; return; }
+  saveItiOpacity();
   saveSizeFields();
   if (rewardMode === 'juice') {
     const problem = juiceProblem();
@@ -560,6 +591,7 @@ async function startSession(rewardMode) {
     cueBigDiameterPx: sizeCheck.sizes.cueBig,     // button-cue task, juice flowing
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
     maxHoldMs: holdCheck.ms,                      // quick-release cue task: release window
+    cueItiOpacityPct: opacityCheck.pct,           // touch-cue tasks: dot opacity during the interval
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
     buttonDoseMs,                       // dose saved for the Arduino's physical button
@@ -1358,29 +1390,28 @@ let cueTrial = null;      // the reward currently shown by the big dot, or null
 let touchLockedUntil = 0; // touch-cue tasks: touches don't pay before this (perf time)
 let cueMissCount = 0;     // touch-the-cue-dot task: touches outside the hit radius since the last reward
 let cueShrinkTimer = null;
-let cueItiTimer = null;   // touch-cue tasks: ends the gray dot of the inter-trial interval
+let cueItiTimer = null;   // touch-cue tasks: ends the faded dot of the inter-trial interval
 
-// Touch-cue tasks: gray the dot while touches don't pay (CONFIG.cueItiColor),
-// and give it back its color when they pay again. ms <= 0 = no interval.
+// Touch-cue tasks: fade the dot (session.cueItiOpacityPct) while touches
+// don't pay, and bring it back to full when they pay again. ms <= 0 = no interval.
 function showCueIti(ms) {
-  clearTimeout(cueItiTimer);
-  cueItiTimer = null;
-  if (!CONFIG.cueItiColor || !(ms > 0)) return;
-  els.dot.style.background = CONFIG.cueItiColor;
+  endCueIti();
+  const pct = session?.cueItiOpacityPct ?? 100;
+  if (!(ms > 0) || pct >= 100) return;
+  els.dot.style.opacity = String(pct / 100);
   cueItiTimer = setTimeout(endCueIti, ms);
 }
 function endCueIti() {
   clearTimeout(cueItiTimer);
   cueItiTimer = null;
-  els.dot.style.background = session?.dotColor || CONFIG.cueColor;
+  els.dot.style.opacity = '';
 }
 
 function startCueWaiting() {
   state = 'cue';
   touchLockedUntil = 0;
   cueMissCount = 0;
-  clearTimeout(cueItiTimer);
-  cueItiTimer = null;
+  endCueIti();
   setArenaColor(CONFIG.backgroundColor);
   const r = session.cueBigDiameterPx / 2;
   els.dot.style.transition = 'none';
@@ -1438,7 +1469,7 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
   itiTouchCount = 0;
   cueMissCount = 0;
   const t = cueTrial;
-  endCueIti(); // a hand reward during the interval: the big dot has its cue color
+  endCueIti(); // a hand reward during the interval: the big dot is at full opacity
   setCueBig(true);
   requestAnimationFrame((ts) => { t.cueGrowPerfMs = ts; });
   saveTrial(t);
@@ -1486,8 +1517,8 @@ function pauseTask() {
   if (state === 'dotOn') endTrial('aborted', null); // record the interrupted trial
   clearTimeout(itiTimer);
   clearTimeout(responseTimer);
-  clearTimeout(cueItiTimer);
-  itiTimer = responseTimer = cueItiTimer = null;
+  endCueIti(); // (the dot task shares the dot: never leave it faded)
+  itiTimer = responseTimer = null;
   els.dot.hidden = true;
   setArenaColor(CONFIG.backgroundColor);
   stopPumpQuietly();

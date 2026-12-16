@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.11.3',
+  appVersion: '0.11.4',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -67,10 +67,10 @@ const CONFIG = {
   // ---------------- Button-cue task ----------------
   cueColor: '#00a651',      // green (default; set on the start screen)
   // Touch-cue tasks (touch or button, touch the cue dot, quick-release): the
-  // dot's color during the inter-trial interval, while touches don't pay.
-  // It switches back to the cue color when touches pay again.
-  // null = keep the cue color throughout.
-  cueItiColor: '#808080',   // gray
+  // dot's opacity during the inter-trial interval, while touches don't pay,
+  // in percent (0 = invisible, 100 = unchanged). It returns to full opacity
+  // when touches pay again. (DEFAULT ONLY: set on the start screen.)
+  cueItiOpacityPct: 30,
   // (Dot sizes are set on the start screen, in pixels across; these radii are
   // only the first-time defaults. The values used are saved with each session.)
   cueSmallRadiusPx: 40,     // the dot while waiting
