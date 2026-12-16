@@ -1358,11 +1358,29 @@ let cueTrial = null;      // the reward currently shown by the big dot, or null
 let touchLockedUntil = 0; // touch-cue tasks: touches don't pay before this (perf time)
 let cueMissCount = 0;     // touch-the-cue-dot task: touches outside the hit radius since the last reward
 let cueShrinkTimer = null;
+let cueItiTimer = null;   // touch-cue tasks: ends the gray dot of the inter-trial interval
+
+// Touch-cue tasks: gray the dot while touches don't pay (CONFIG.cueItiColor),
+// and give it back its color when they pay again. ms <= 0 = no interval.
+function showCueIti(ms) {
+  clearTimeout(cueItiTimer);
+  cueItiTimer = null;
+  if (!CONFIG.cueItiColor || !(ms > 0)) return;
+  els.dot.style.background = CONFIG.cueItiColor;
+  cueItiTimer = setTimeout(endCueIti, ms);
+}
+function endCueIti() {
+  clearTimeout(cueItiTimer);
+  cueItiTimer = null;
+  els.dot.style.background = session?.dotColor || CONFIG.cueColor;
+}
 
 function startCueWaiting() {
   state = 'cue';
   touchLockedUntil = 0;
   cueMissCount = 0;
+  clearTimeout(cueItiTimer);
+  cueItiTimer = null;
   setArenaColor(CONFIG.backgroundColor);
   const r = session.cueBigDiameterPx / 2;
   els.dot.style.transition = 'none';
@@ -1420,6 +1438,7 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
   itiTouchCount = 0;
   cueMissCount = 0;
   const t = cueTrial;
+  endCueIti(); // a hand reward during the interval: the big dot has its cue color
   setCueBig(true);
   requestAnimationFrame((ts) => { t.cueGrowPerfMs = ts; });
   saveTrial(t);
@@ -1451,7 +1470,10 @@ function finishCueTrial(note) {
   // Touch-or-button cue task: touches pay again only after the interval.
   if (session && isTouchCueMode(session.taskMode)) {
     const [lo, hi] = session.itiMs;
-    touchLockedUntil = performance.now() + lo + Math.random() * (hi - lo);
+    const itiMs = lo + Math.random() * (hi - lo);
+    touchLockedUntil = performance.now() + itiMs;
+    t.itiAfterMs = Math.round(itiMs); // touches didn't pay for this long after the trial
+    if (state === 'cue') showCueIti(itiMs);
   }
   saveTrial(t);
 }
@@ -1464,7 +1486,8 @@ function pauseTask() {
   if (state === 'dotOn') endTrial('aborted', null); // record the interrupted trial
   clearTimeout(itiTimer);
   clearTimeout(responseTimer);
-  itiTimer = responseTimer = null;
+  clearTimeout(cueItiTimer);
+  itiTimer = responseTimer = cueItiTimer = null;
   els.dot.hidden = true;
   setArenaColor(CONFIG.backgroundColor);
   stopPumpQuietly();
