@@ -76,7 +76,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
      - **No release needed**: the juice starts as soon as a finger touches the screen.
      - **Quick release**: the juice comes when the finger is **lifted**, and only if it was lifted within the release window typed next to it (in ms, default 800). A longer hold gives nothing and the dot doesn't grow. It's saved as a trial with `outcome` = `holdTooLong`, so hold times can be tracked; a touch the system cancels counts as too long too. Each touch trial records `holdMs` (how long the finger was down), `releasePerfMs` and `maxHoldMs`. The panel counts held-too-long touches. Only one finger is timed at a time; other fingers are counted but not judged.
      - **Any release**: like quick release, but with no time limit. The monkey can hold as long as it likes; the juice comes, and the dot grows, only when the finger is **lifted**. Each touch trial records `holdMs` and `releasePerfMs`. A touch the system cancels (for example, the hand slides off into a system gesture) gives nothing and is saved with `outcome` = `touchCancelled`.
-     - **Minimum hold** (quick and any release): the **held at least … ms** box. A finger lifted sooner gives nothing, the dot doesn't grow, and it's saved with `outcome` = `holdTooShort`. Use it if the screen loses track of a paw for a moment and a still-resting hand looks like a quick lift. 0 turns it off (the default). For quick release it must be shorter than the release window, so the juice comes for a lift between the two. The tablet remembers it; sessions and trials save it as `minHoldMs`, and the panel counts held-too-short touches.
+     - **Minimum hold** (quick and any release): the **held at least … ms** box. A finger lifted sooner gives nothing, the dot doesn't grow, and it's saved with `outcome` = `holdTooShort`. Use it if the screen loses track of a paw for a moment and a still-resting hand looks like a quick lift. 0 turns it off (the default). For quick release it must be shorter than the release window, so the juice comes for a lift between the two. The tablet remembers it; sessions and trials save it as `minHoldMs`, and the panel counts held-too-short touches. While the finger is down, the dot **fades in** from the *before touch* opacity to 100% over the minimum hold, so it's fully opaque exactly when a lift would pay; a lift before that puts it back to the before-touch opacity. (If the before-touch opacity is 100, there's nothing to fade.)
      - **Stay lifted** (quick and any release): the **stay lifted … ms** box. A lift only counts once the finger has stayed off the screen this long. If a touch comes sooner, the tablet treats it as the screen briefly losing the paw, and the same hold goes on, timed from the first touch. This catches flickers at any point in a hold, including after a long one, which the minimum hold can't. The juice comes this much after the real lift, so keep it short (try 100). 0 turns it off (the default). Each touch trial records how many brief lifts were merged into its hold as `reTouches`; sessions and trials save the setting as `releaseSettleMs`.
 
      Sessions and trials save the choice as `releaseMode` (`none`, `quick` or `any`) and as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`; quick and any release also save `minHoldMs`.
@@ -174,16 +174,34 @@ This means that in the cage room, if the pump connection drops, the task stays s
 
 ## Part 4: Getting data off the tablet
 
-**Export.** In the panel, tap **Export all data to Downloads**. This writes two files to the tablet's Downloads folder:
+**Export.** In the panel, tap **Export all data to Downloads**. This writes three files to the tablet's Downloads folder:
 
-- `nhp_<subject>_<date-time>_trials.csv`: one row per trial
-- `nhp_<subject>_<date-time>_full.json`: the complete record, with sessions (including a snapshot of every setting used), trials, clock checks, and **events** (pump connects and disconnects, pauses and their reasons, manual rewards). **This is the file to archive.**
+- `nhp_<subject>_<date-time>_trials.csv`: one row per trial, including where each rewarded touch was (`touchX`, `touchY`)
+- `nhp_<subject>_<date-time>_touches.csv`: the **touch trace** (see below). Only written if there are touches.
+- `nhp_<subject>_<date-time>_full.json`: the complete record, with sessions (including a snapshot of every setting used), trials, clock checks, and **events** (pump connects and disconnects, pauses and their reasons, manual rewards). **Archive this together with the touches file** (the trace isn't in the JSON, to keep it small).
+
+**The touch trace.** From v0.13.0, every touch on the task screen during a session is recorded: each touch down, every movement, and each lift or cancel, including the in-between samples Chrome collects. One row per sample:
+
+| Column | Meaning |
+|---|---|
+| `sessionId`, `subject` | Which session |
+| `trialsSoFar` | How many trials had been saved before this sample (the trial it leads up to is `trialsSoFar + 1`) |
+| `phase` | `down`, `move`, `up` or `cancel` |
+| `pointerId` | Which contact: the same number from `down` to `up` (a new number for each new touch) |
+| `x`, `y` | Position in CSS pixels from the top-left corner (the same units as `touchX`/`touchY` in the trials) |
+| `perfMs`, `wallMs` | When, on the session's two clocks (as in the trials) |
+| `width`, `height`, `pressure` | Contact size in CSS pixels and pressure (0–1), as the screen reports them; useful for seeing how a paw lands |
+| `taskState` | `cue` (running) or `paused` |
+| `dotBig` | 1 if the dot was big (a reward under way) |
+| `timedHold` | 1 if a hold was being timed for quick or any release (the touch that started it is recorded just before timing begins, so its `down` shows 0) |
+
+A busy session can produce a lot of rows (roughly 60 to 120 a second while a paw is on the screen). The panel shows how many touch samples are stored. Export and clear regularly. Samples are saved about once a second, so a crash loses at most the last second of the trace.
 
 The first time, Chrome may ask *"Allow this site to download multiple files?"*. Tap **Allow**.
 
 **Copy to your drive.** Use the Files app (and a USB drive with an OTG adapter), or connect the tablet to a computer.
 
-**Clear the database.** Only do this after checking that the files are safely copied. Tap **Clear exported data from tablet…**. This deletes only records that were already exported.
+**Clear the database.** Only do this after checking that all three files are safely copied. Tap **Clear exported data from tablet…**. This deletes only records that were already exported.
 
 **Nothing is ever deleted automatically.** Each export includes everything still stored.
 

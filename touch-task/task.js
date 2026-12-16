@@ -369,7 +369,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Closing the app: drop the Bluetooth link. The Arduino stops on disconnect.
-window.addEventListener('pagehide', () => { runner.cancel?.(); link.drop('Page closed.'); });
+window.addEventListener('pagehide', () => { flushTouches(); runner.cancel?.(); link.drop('Page closed.'); });
 
 // =============================================================================
 // SESSION START / END
@@ -697,6 +697,7 @@ async function endSession(reason) {
   if (reason) session.endReason = reason;
   logEvent('sessionEnd', reason);
   await saveSession();
+  flushTouches();
   session = null;
 
   disarmBackTrap();
@@ -818,6 +819,46 @@ function holdTouch(e, distPx) {
     reTouches: 0, lift: null, settleTimer: null };
 }
 
+// ---------- Touch trace ----------
+// Every touch down, move, up and cancel on the task area during a session is
+// saved to the 'touches' store (exported as <prefix>_touches.csv): position,
+// contact size and pressure, and what the task was doing. Moves include the
+// browser's in-between samples (coalesced events). Samples are written in
+// batches about once a second, and when the session ends.
+let touchBuffer = [];
+let touchFlushTimer = null;
+const TOUCH_PHASES = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' };
+function recordTouch(e) {
+  if (!session) return;
+  const samples = (e.type === 'pointermove' && e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+  const wallMinusPerf = Date.now() - performance.now();
+  const r1 = (v) => Math.round(v * 10) / 10;
+  for (const p of samples) {
+    touchBuffer.push({
+      sessionId: session.sessionId, subject: session.subject,
+      trialsSoFar: trialNum,             // trials saved before this sample
+      phase: TOUCH_PHASES[e.type], pointerId: p.pointerId, pointerType: p.pointerType,
+      x: r1(p.clientX), y: r1(p.clientY), // CSS pixels from the top-left corner
+      perfMs: r1(p.timeStamp), wallMs: Math.round(p.timeStamp + wallMinusPerf),
+      width: r1(p.width), height: r1(p.height), pressure: Math.round(p.pressure * 1000) / 1000, // contact size (px) and pressure (0-1)
+      taskState: state, dotBig: cueTrial ? 1 : 0, timedHold: heldTouch ? 1 : 0,
+      exported: 0,
+    });
+  }
+  if (!touchFlushTimer) touchFlushTimer = setTimeout(flushTouches, 1000);
+}
+async function flushTouches() {
+  clearTimeout(touchFlushTimer);
+  touchFlushTimer = null;
+  if (!touchBuffer.length) return;
+  const batch = touchBuffer;
+  touchBuffer = [];
+  try { await dbAddMany('touches', batch); }
+  catch (err) { if (counts) counts.saveErrors++; console.error('Touch trace save failed', err); }
+}
+// Capture phase: recorded before the task reacts to the touch.
+for (const type of Object.keys(TOUCH_PHASES)) els.arena.addEventListener(type, recordTouch, true);
+
 // Every touch on the task area comes here.
 els.arena.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -831,7 +872,7 @@ els.arena.addEventListener('pointerdown', (e) => {
       if (d <= session.cueHitRadiusPx) { holdTouch(e, d); showDotOpacity(); }
       else { cueMissCount++; counts.miss++; }
     }
-    else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) { holdTouch(e); showDotOpacity(); }
+    else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) { holdTouch(e); startHoldRamp(); }
     else if (session.taskMode === 'touchAnywhere' && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e);
     else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
   }
@@ -1233,13 +1274,25 @@ let cueItiTimer = null;   // touch-cue tasks: ends the faded dot of the inter-tr
 // The dot's opacity: full while big or held; session.cueItiOpacityPct during
 // the interval; otherwise session.cuePreTouchOpacityPct while waiting for a
 // touch (touch tasks) or full.
+let dotRamp = null; // the fade-in during the minimum hold (a Web Animation), or null
 function showDotOpacity() {
+  if (dotRamp) { dotRamp.cancel(); dotRamp = null; }
   let pct = 100;
   if (session && !cueTrial && !heldTouch && touchLockedUntil !== Infinity) { // (Infinity: a touch reward is starting)
     if (cueItiTimer) pct = session.cueItiOpacityPct ?? 100;
     else if (isTouchCueMode(session.taskMode)) pct = session.cuePreTouchOpacityPct ?? 100;
   }
   els.dot.style.opacity = pct >= 100 ? '' : String(pct / 100);
+}
+// Quick/any release with a minimum hold: when the timed finger touches down,
+// fade the dot in from the pre-touch opacity to 100% over the minimum hold,
+// so it is fully opaque exactly when a lift would pay.
+function startHoldRamp() {
+  showDotOpacity(); // full opacity is the end state (and the fallback)
+  const min = session.taskMode === 'touchAnywhere' ? (session.minHoldMs || 0) : 0;
+  const from = (session.cuePreTouchOpacityPct ?? 100) / 100;
+  if (min <= 0 || from >= 1 || !els.dot.animate) return;
+  dotRamp = els.dot.animate([{ opacity: from }, { opacity: 1 }], { duration: min, easing: 'linear', fill: 'forwards' });
 }
 // Touch-cue tasks: the interval (ms) while touches don't pay. ms <= 0 = none.
 function showCueIti(ms) {
@@ -1506,7 +1559,7 @@ els.exportBtn.addEventListener('click', async () => {
     const r = await exportAllData();
     els.adminMsg.textContent = r.files.length === 0
       ? 'Nothing to export.'
-      : `Saved to Downloads: ${r.files.join(' and ')} (${r.nTrials} trials, ${r.nSessions} sessions, ${r.nClockChecks} clock checks). Check both files are there before clearing.`;
+      : `Saved to Downloads: ${r.files.join(', ')} (${r.nTrials} trials, ${r.nSessions} sessions, ${r.nClockChecks} clock checks, ${r.nTouches} touch samples). Check all ${r.files.length} files are there before clearing.`;
   } catch (e) {
     els.adminMsg.textContent = 'Export FAILED: ' + e;
   }
@@ -1520,7 +1573,7 @@ els.clearBtn.addEventListener('click', async () => {
                'Data that has not been exported is kept.')) return;
   try {
     const r = await clearExportedData();
-    els.adminMsg.textContent = `Cleared ${r.nTrials} trials, ${r.nSessions} sessions, ${r.nClockChecks} clock checks, ${r.nEvents} events.`;
+    els.adminMsg.textContent = `Cleared ${r.nTrials} trials, ${r.nSessions} sessions, ${r.nClockChecks} clock checks, ${r.nEvents} events, ${r.nTouches} touch samples.`;
     if (session) await saveSession(); // put the running session's record back
   } catch (e) {
     els.adminMsg.textContent = 'Clear FAILED: ' + e;
@@ -1624,8 +1677,8 @@ function fmtOffset(ms) {
 
 // ---------- Status displays ----------
 async function storageSummary() {
-  const [nTrials, nUnexported, nSessions, nChecks] = await Promise.all([
-    dbCount('trials'), dbCount('trials', 0), dbCount('sessions'), dbCount('clockChecks'),
+  const [nTrials, nUnexported, nSessions, nChecks, nTouches] = await Promise.all([
+    dbCount('trials'), dbCount('trials', 0), dbCount('sessions'), dbCount('clockChecks'), dbCount('touches'),
   ]);
   let used = '?', quota = '?', persisted = '?';
   try {
@@ -1637,7 +1690,7 @@ async function storageSummary() {
   const lastExport = loadSetting('lastExportIso') || 'never';
   const offline = navigator.serviceWorker && navigator.serviceWorker.controller ? 'yes' : 'NOT YET (reload once on Wi-Fi)';
   const installed = matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches;
-  return { nTrials, nUnexported, nSessions, nChecks, used, quota, persisted, lastExport, offline, installed };
+  return { nTrials, nUnexported, nSessions, nChecks, nTouches, used, quota, persisted, lastExport, offline, installed };
 }
 
 async function refreshStartStatus() {
@@ -1665,7 +1718,7 @@ async function refreshAdminStatus() {
         (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
       : '<b>No session running.</b><br>';
     els.adminStatus.innerHTML = sessionLine +
-      `<b>Stored on tablet:</b> ${s.nTrials} trials (${s.nUnexported} not exported), ${s.nSessions} sessions, ${s.nChecks} clock checks<br>` +
+      `<b>Stored on tablet:</b> ${s.nTrials} trials (${s.nUnexported} not exported), ${s.nSessions} sessions, ${s.nChecks} clock checks, ${s.nTouches} touch samples<br>` +
       `Storage used: ${s.used} MB of ${s.quota} MB · Protected: ${s.persisted}<br>` +
       `Last export: ${s.lastExport}`;
   } catch (e) { els.adminStatus.textContent = 'Storage error: ' + e; }
