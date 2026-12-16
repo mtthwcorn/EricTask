@@ -198,7 +198,20 @@ const TASK_MODE_KEY = 'nhp-touch-task-mode';
 const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
 const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembered
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
+const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+// Remembered settings. localStorage can throw (storage off, private mode);
+// the task then just uses its defaults. Strings are stored as-is, anything
+// else as JSON, so values saved by older versions still load.
+function loadSetting(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function loadJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+function saveSetting(key, value) {
+  try { localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); } catch (e) { /* optional */ }
+}
+// A number box's value; NaN when empty (Number('') would be 0).
+function fieldNumber(el) { return el.value === '' ? NaN : Number(el.value); }
+
 let dotColors = { dot: CONFIG.dotColor, cue: CONFIG.cueColor }; // current choice per task
 
 // ---------- Task state ----------
@@ -266,16 +279,13 @@ function logEvent(type, detail) {
   els.dot.style.background = CONFIG.dotColor;
 
   // Remember the last subject name and reward size between sessions.
-  try {
-    els.subjectInput.value = localStorage.getItem('lastSubject') || '';
-    const ml = localStorage.getItem(REWARD_ML_KEY);
-    els.rewardMl.value = ml !== null ? ml : CONFIG.defaultRewardMl;
-    els.taskMode.value = localStorage.getItem(TASK_MODE_KEY) || CONFIG.defaultTaskMode;
-    els.pumpSpeed.value = localStorage.getItem(PUMP_SPEED_KEY) || CONFIG.defaultPumpSpeedPct;
-  } catch (e) { els.rewardMl.value = CONFIG.defaultRewardMl; els.taskMode.value = CONFIG.defaultTaskMode; els.pumpSpeed.value = CONFIG.defaultPumpSpeedPct; }
+  els.subjectInput.value = loadSetting('lastSubject') || '';
+  els.rewardMl.value = loadSetting(REWARD_ML_KEY) ?? CONFIG.defaultRewardMl;
+  els.taskMode.value = loadSetting(TASK_MODE_KEY) || CONFIG.defaultTaskMode;
+  els.pumpSpeed.value = loadSetting(PUMP_SPEED_KEY) || CONFIG.defaultPumpSpeedPct;
   if (!els.taskMode.value) els.taskMode.value = 'anywhere';
   els.taskMode.addEventListener('change', () => {
-    try { localStorage.setItem(TASK_MODE_KEY, els.taskMode.value); } catch (e) { /* ignore */ }
+    saveSetting(TASK_MODE_KEY, els.taskMode.value);
     loadItiFields(); // each task remembers its own interval
     showSizeFields();
     showColorField(); // each task remembers its own dot color
@@ -362,20 +372,17 @@ function isCueMode(mode) { return mode === 'buttonCue' || isTouchCueMode(mode); 
 function isTouchCueMode(mode) { return mode === 'buttonCueTouch' || mode === 'cueDotTouch' || mode === 'releaseCue'; }
 
 // ---------- Release window (quick-release cue task) ----------
-const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';
 function loadMaxHold() {
-  let v = CONFIG.maxHoldMs;
-  try { const saved = localStorage.getItem(MAX_HOLD_KEY); if (saved !== null) v = saved; } catch (e) { /* default */ }
-  els.maxHold.value = v;
+  els.maxHold.value = loadSetting(MAX_HOLD_KEY) ?? CONFIG.maxHoldMs;
   readMaxHold();
 }
 function saveMaxHold() {
   const r = readMaxHold();
-  if (r.ok) { try { localStorage.setItem(MAX_HOLD_KEY, String(r.ms)); } catch (e) { /* ignore */ } }
+  if (r.ok) saveSetting(MAX_HOLD_KEY, String(r.ms));
 }
 // Check the box. Returns { ok, ms, message }.
 function readMaxHold() {
-  const v = els.maxHold.value === '' ? NaN : Number(els.maxHold.value);
+  const v = fieldNumber(els.maxHold);
   const ok = Number.isFinite(v) && v >= 50 && v <= 10000;
   const message = ok ? `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`
     : 'Release window: enter a number from 50 to 10000 ms.';
@@ -384,11 +391,8 @@ function readMaxHold() {
 }
 
 function loadItiFields() {
-  let ms = defaultItiMs(els.taskMode.value);
-  try {
-    const saved = JSON.parse(localStorage.getItem(itiKey(els.taskMode.value)));
-    if (Array.isArray(saved) && saved.length === 2) ms = saved;
-  } catch (e) { /* use the default */ }
+  const saved = loadJSON(itiKey(els.taskMode.value));
+  const ms = Array.isArray(saved) && saved.length === 2 ? saved : defaultItiMs(els.taskMode.value);
   els.itiMin.value = ms[0] / 1000;
   els.itiMax.value = ms[1] / 1000;
   readIti();
@@ -396,7 +400,7 @@ function loadItiFields() {
 
 function saveItiFields() {
   const r = readIti();
-  if (r.ok) { try { localStorage.setItem(itiKey(els.taskMode.value), JSON.stringify(r.ms)); } catch (e) { /* ignore */ } }
+  if (r.ok) saveSetting(itiKey(els.taskMode.value), r.ms);
 }
 
 // Check the two boxes. Returns { ok, ms: [min, max] in ms, message }.
@@ -405,8 +409,8 @@ function readIti() {
     els.itiNote.textContent = 'Not used in the button-cue task (juice is given by hand).';
     return { ok: true, ms: [0, 0], message: '' };
   }
-  const lo = els.itiMin.value === '' ? NaN : Number(els.itiMin.value);
-  const hi = els.itiMax.value === '' ? NaN : Number(els.itiMax.value);
+  const lo = fieldNumber(els.itiMin);
+  const hi = fieldNumber(els.itiMax);
   let message = '', ok = true;
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi > 60) {
     ok = false; message = 'Enter two numbers from 0 to 60 seconds.';
@@ -428,7 +432,7 @@ function readIti() {
 
 function loadSizeFields() {
   const s = { dot: 2 * CONFIG.dotRadiusPx, cueSmall: 2 * CONFIG.cueSmallRadiusPx, cueBig: 2 * CONFIG.cueBigRadiusPx, cueHit: CONFIG.cueHitRadiusPx };
-  try { Object.assign(s, JSON.parse(localStorage.getItem(SIZES_KEY)) || {}); } catch (e) { /* use defaults */ }
+  Object.assign(s, loadJSON(SIZES_KEY));
   els.dotDiameter.value = s.dot;
   els.cueSmall.value = s.cueSmall;
   els.cueBig.value = s.cueBig;
@@ -446,7 +450,7 @@ function showSizeFields() {
 
 function saveSizeFields() {
   const r = readSizes();
-  if (r.ok) { try { localStorage.setItem(SIZES_KEY, JSON.stringify(r.sizes)); } catch (e) { /* ignore */ } }
+  if (r.ok) saveSetting(SIZES_KEY, r.sizes);
 }
 
 // ---------- Dot colors (set on the start screen) ----------
@@ -456,10 +460,8 @@ function saveSizeFields() {
 function colorKey(mode) { return mode === 'dot' ? 'dot' : isCueMode(mode) ? 'cue' : null; }
 
 function loadColorFields() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(COLORS_KEY)) || {};
-    for (const k of ['dot', 'cue']) if (HEX_COLOR.test(saved[k] || '')) dotColors[k] = saved[k];
-  } catch (e) { /* use defaults */ }
+  const saved = loadJSON(COLORS_KEY) || {};
+  for (const k of ['dot', 'cue']) if (HEX_COLOR.test(saved[k] || '')) dotColors[k] = saved[k];
   showColorField();
 }
 
@@ -474,7 +476,7 @@ function setDotColor(color) {
   if (!k || !HEX_COLOR.test(color)) return;
   dotColors[k] = color.toLowerCase();
   els.dotColor.value = dotColors[k];
-  try { localStorage.setItem(COLORS_KEY, JSON.stringify(dotColors)); } catch (e) { /* ignore */ }
+  saveSetting(COLORS_KEY, dotColors);
 }
 
 // Color for the current task's dot (null for touch-anywhere, which has no dot).
@@ -485,9 +487,9 @@ function currentDotColor() {
 
 // Check the size boxes. Returns { ok, sizes: { dot, cueSmall, cueBig } (px across), message }.
 function readSizes() {
-  const num = (el) => (el.value === '' ? NaN : Number(el.value));
-  const sizes = { dot: num(els.dotDiameter), cueSmall: num(els.cueSmall), cueBig: num(els.cueBig), cueHit: num(els.cueHit) };
+  const sizes = { dot: fieldNumber(els.dotDiameter), cueSmall: fieldNumber(els.cueSmall), cueBig: fieldNumber(els.cueBig), cueHit: fieldNumber(els.cueHit) };
   const good = (v) => Number.isFinite(v) && v >= 10 && v <= 3000;
+  const goodHit = (v) => Number.isFinite(v) && v >= 5 && v <= 3000;
   const shortSide = Math.min(window.innerWidth, window.innerHeight);
   const mode = els.taskMode.value;
   let ok = true, message = '';
@@ -498,7 +500,7 @@ function readSizes() {
   } else if (isCueMode(mode)) {
     if (!good(sizes.cueSmall) || !good(sizes.cueBig)) { ok = false; message = 'Dot sizes: enter numbers from 10 to 3000 pixels.'; }
     else if (sizes.cueBig <= sizes.cueSmall) { ok = false; message = 'The "while juice flows" size must be bigger than the "waiting" size.'; }
-    else if (mode === 'cueDotTouch' && !(Number.isFinite(sizes.cueHit) && sizes.cueHit >= 5 && sizes.cueHit <= 3000)) {
+    else if (mode === 'cueDotTouch' && !goodHit(sizes.cueHit)) {
       ok = false; message = 'Hit radius: enter a number from 5 to 3000 pixels.';
     } else if (mode === 'cueDotTouch') {
       const edge = sizes.cueHit - sizes.cueSmall / 2;
@@ -510,7 +512,7 @@ function readSizes() {
   els.sizeNote.textContent = message;
   // Invalid boxes for the other task don't block this one: fall back to defaults.
   if (!good(sizes.dot)) sizes.dot = 2 * CONFIG.dotRadiusPx;
-  if (!(Number.isFinite(sizes.cueHit) && sizes.cueHit >= 5 && sizes.cueHit <= 3000)) sizes.cueHit = CONFIG.cueHitRadiusPx;
+  if (!goodHit(sizes.cueHit)) sizes.cueHit = CONFIG.cueHitRadiusPx;
   if (!good(sizes.cueSmall) || !good(sizes.cueBig) || sizes.cueBig <= sizes.cueSmall) {
     sizes.cueSmall = 2 * CONFIG.cueSmallRadiusPx; sizes.cueBig = 2 * CONFIG.cueBigRadiusPx;
   }
@@ -533,7 +535,7 @@ async function startSession(rewardMode) {
     const problem = juiceProblem();
     if (problem) { els.startMsg.textContent = problem; return; }
   }
-  try { localStorage.setItem('lastSubject', subject); } catch (e) { /* ignore */ }
+  saveSetting('lastSubject', subject);
 
   // These three must run right inside the tap (browsers require a user
   // gesture for fullscreen and for sound), so they come before any "await".
@@ -893,7 +895,7 @@ function juiceProblem() {
 // ---------- Pump speed ----------
 // The speed typed in the box (10–100), or null if invalid.
 function desiredSpeedPct() {
-  const v = els.pumpSpeed.value === '' ? NaN : Number(els.pumpSpeed.value);
+  const v = fieldNumber(els.pumpSpeed);
   return Number.isInteger(v) && v >= 10 && v <= 100 ? v : null;
 }
 // The speed rewards will actually run at: what the Arduino reports, or full
@@ -948,7 +950,7 @@ async function ensureSpeed() {
 async function deliverJuice(t) {
   state = 'reward';
   const token = runToken;
-  const ml = els.rewardMl.value === '' ? NaN : Number(els.rewardMl.value);
+  const ml = fieldNumber(els.rewardMl);
   t.rewardRequestedMl = Number.isFinite(ml) ? ml : null;
 
   let plan;
@@ -1086,14 +1088,14 @@ els.disconnectBtn.addEventListener('click', async () => {
 els.stopPumpBtn.addEventListener('click', () => { runner.stop().catch(() => {}); });
 
 els.rewardMl.addEventListener('input', () => {
-  try { localStorage.setItem(REWARD_ML_KEY, els.rewardMl.value); } catch (e) { /* ignore */ }
+  saveSetting(REWARD_ML_KEY, els.rewardMl.value);
   refreshPump();
 });
 
 els.pumpSpeed.addEventListener('input', refreshPump);
 els.pumpSpeed.addEventListener('change', () => {
   if (desiredSpeedPct() !== null) {
-    try { localStorage.setItem(PUMP_SPEED_KEY, els.pumpSpeed.value); } catch (e) { /* ignore */ }
+    saveSetting(PUMP_SPEED_KEY, els.pumpSpeed.value);
     applySpeed(); // takes effect from the next reward
   }
   refreshPump();
@@ -1733,8 +1735,7 @@ async function storageSummary() {
     quota = (est.quota / 1e6).toFixed(0);
     persisted = (await navigator.storage.persisted()) ? 'yes' : 'NO';
   } catch (e) { /* ignore */ }
-  let lastExport = 'never';
-  try { lastExport = localStorage.getItem('lastExportIso') || 'never'; } catch (e) { /* ignore */ }
+  const lastExport = loadSetting('lastExportIso') || 'never';
   const offline = navigator.serviceWorker && navigator.serviceWorker.controller ? 'yes' : 'NOT YET (reload once on Wi-Fi)';
   const installed = matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches;
   return { nTrials, nUnexported, nSessions, nChecks, used, quota, persisted, lastExport, offline, installed };
