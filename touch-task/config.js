@@ -19,57 +19,29 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.11.5',
+  appVersion: '0.12.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
   // time. The choice is remembered on the tablet and saved with each session.
-  //   'anywhere' — the whole screen turns green; ANY touch on it gives juice
-  //   'dot'      — touch the dot for juice (touches elsewhere are misses)
-  //   'releaseCue' — like 'buttonCueTouch' (touch anywhere), but juice only if
-  //                the finger is lifted within the release window (start
-  //                screen); longer holds give nothing, to discourage holding
-  //   'cueDotTouch' — like 'buttonCueTouch', but only a touch ON the dot (within
-  //                the hit radius, set on the start screen) gives juice
-  //   'buttonCueTouch' — like 'buttonCue', but a touch anywhere ALSO gives juice
-  //                and grows the dot (then touches pause for the inter-trial
-  //                interval, set on the start screen)
-  //   'buttonCue'— a small green dot in the middle grows big whenever juice is
-  //                given by hand (physical button, volume keys, panel button);
-  //                touches give no juice and are only counted
-  defaultTaskMode: 'anywhere',
+  // In all three, a small dot sits in the middle of a black screen and grows
+  // big while juice flows (also for juice given by hand: the physical button,
+  // the volume keys, or the panel button).
+  //   'touchAnywhere' — a touch anywhere gives juice. Its Release option (start
+  //                screen): no release needed (juice on the touch), or quick
+  //                release (juice when the finger is lifted within the release
+  //                window; longer holds give nothing, to discourage holding)
+  //   'buttonCue'— touches give no juice and are only counted; juice by hand
+  //   'cueDotTouch' — only a touch ON the dot (within the hit radius, set on
+  //                the start screen) gives juice
+  defaultTaskMode: 'touchAnywhere',
 
-  // ---------------- Touch-anywhere task ----------------
-  anywhereColor: '#00a651',     // screen color when a touch will be rewarded
-
-  // true  = the screen stays green continuously, including while juice is
-  //         being delivered (it only goes black if the task stops itself).
-  // false = the screen goes black (backgroundColor) during the juice and the
-  //         cooldown below, as a cue that green = touch now.
-  anywhereStayGreen: false,
-
-  // Inter-trial interval: wait after each juice delivery before the next touch
-  // (DEFAULT ONLY: the interval can be set on the start screen; that value is
-  // remembered on the tablet, separately for each task, and saved with each
-  // session as itiMs.)
-  // is rewarded, drawn uniformly between the two values (ms). Touches during
-  // the juice and this interval are counted (itiTouchesBefore) but not
-  // rewarded. [0, 0] = no wait, but rapid back-to-back rewards make Bluetooth
-  // reward failures more likely, so keep at least ~1000 ms.
-  anywhereCooldownMs: [1000, 1000],
-  // If true, touching during the cooldown restarts it.
-  anywhereTouchRestartsCooldown: false,
-  // The green screen waits as long as needed: there is no timeout in this task.
-  // (Note: the two invisible 100 px corner zones for the experimenter panel
-  // stay active, so touches in the very top-left/top-right corners do not
-  // give juice.)
-
-  // ---------------- Button-cue task ----------------
+  // ---------------- The dot ----------------
   cueColor: '#00a651',      // green (default; set on the start screen)
-  // Touch-cue tasks (touch or button, touch the cue dot, quick-release): the
-  // dot's opacity during the inter-trial interval, while touches don't pay,
-  // in percent (0 = invisible, 100 = unchanged). It returns to full opacity
-  // when touches pay again. (DEFAULT ONLY: set on the start screen.)
+  backgroundColor: '#000000',
+  // Touch tasks: the dot's opacity during the inter-trial interval, while
+  // touches don't pay, in percent (0 = invisible, 100 = unchanged). It returns
+  // to full opacity when touches pay again. (DEFAULT ONLY: set on the start screen.)
   cueItiOpacityPct: 30,
   // (Dot sizes are set on the start screen, in pixels across; these radii are
   // only the first-time defaults. The values used are saved with each session.)
@@ -80,26 +52,19 @@ const CONFIG = {
   // Touch-the-cue-dot task: a touch counts if it lands within this distance
   // of the dot's center (default only; set on the start screen).
   cueHitRadiusPx: 80,
-  // Quick-release cue task: juice only if the finger is lifted within this
-  // many ms of touching down (default only; set on the start screen).
+  // Touch-anywhere task, quick release: juice only if the finger is lifted
+  // within this many ms of touching down (default only; set on the start screen).
   maxHoldMs: 800,
+  // (The two invisible 100 px corner zones for the experimenter panel stay
+  // active, so touches in the very top-left/top-right corners do not count.)
 
-  // ---------------- Dot (the touch target, dot task only) ----------------
-  dotRadiusPx: 60,          // radius of the visible dot (default; set on the start screen)
-  hitTolerancePx: 25,       // extra "forgiveness" around the dot: a touch counts
-                            // as a hit if it lands within dotRadius + tolerance
-  dotColor: '#00ffff',      // cyan (default; set on the start screen)
-  backgroundColor: '#000000',
-
-  // Where the dot appears:
-  //   'center' — always the middle of the screen (good for very early training)
-  //   'random' — anywhere on screen, keeping away from the edges
-  dotPosition: 'random',
-
-  // Keep dots at least this far from every screen edge. This also keeps them
-  // clear of the invisible corner zones used to open the experimenter panel
-  // (those zones are 100 px squares, so keep this bigger than 100 + dotRadius).
-  edgeMarginPx: 180,
+  // ---------------- Inter-trial interval ----------------
+  // Touch tasks: after each reward, touches are counted (itiTouchesBefore) but
+  // give no juice for this long, drawn uniformly between the two values (ms).
+  // DEFAULT ONLY: set on the start screen, remembered on the tablet for each
+  // task, and saved with each session as itiMs. Keep at least ~1000 ms:
+  // rapid back-to-back rewards make Bluetooth reward failures more likely.
+  itiMs: [1000, 1000],
 
   // ---------------- Unattended running ----------------
   // true  = the task recovers from pump problems by itself:
@@ -122,18 +87,6 @@ const CONFIG = {
   // screen shows "Update now". Never during a session. 0 = don't look.
   updateCheckMinutes: 5,
 
-  // ---------------- Trial timing ----------------
-  responseWindowMs: 5000,   // how long the dot stays up before a "timeout"
-  itiMs: [1000, 2000],      // default inter-trial interval (set on the start
-                            // screen; this is only the first-time value), drawn uniformly between
-                            // these two values (min, max)
-  errorPenaltyMs: 1500,     // extra delay added after a miss or a timeout
-
-  // If true, touching the screen during the inter-trial interval restarts the
-  // interval (a common contingency to discourage constant tapping).
-  // Touches during the interval are counted either way (itiTouchesBefore).
-  itiTouchRestartsDelay: false,
-
   // ---------------- Juice reward ----------------
   // The pump protocol (Bluetooth commands, the fixed 90 mL/min pump rate, and
   // the 0.15–90 mL limits) comes unchanged from the lab's Block Fit game, in
@@ -150,7 +103,7 @@ const CONFIG = {
   defaultPumpSpeedPct: 100,
 
   // ---------------- Fill / empty pump button ----------------
-  // The "Fill/empty pump" button (touch-or-button cue task only; on the start
+  // The "Fill/empty pump" button (touch tasks only; on the start
   // screen and in the experimenter panel) runs the pump once to fill the line
   // with juice, or to run it out. It uses these values, NOT mL per hit or the
   // pump speed box. When it finishes (or you tap Stop pump), the Arduino goes
@@ -175,13 +128,6 @@ const CONFIG = {
   // (Key names are shown under "Last key pressed" in the panel.)
   manualRewardKeys: ['AudioVolumeUp', 'AudioVolumeDown', 'VolumeUp', 'VolumeDown'],
   manualRewardKeyCodes: [174, 175, 182, 183], // older numeric codes for volume keys
-
-  // ---------------- Reward tone ----------------
-  // A short tone plays on every hit, in both juice and practice sessions. It is generated by the browser itself,
-  // so no sound file is needed and it works offline.
-  rewardToneHz: 1200,
-  rewardToneMs: 150,
-  rewardToneVolume: 0.3,    // 0 to 1
 
   // ---------------- Experimenter panel ----------------
   // The panel opens when you tap the invisible corners in this order:

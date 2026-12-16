@@ -29,29 +29,28 @@
     <input id="subject-input" type="text" autocomplete="off" autocapitalize="off" placeholder="e.g. monkeyA">
     <label for="task-mode">Task</label>
     <select id="task-mode">
-      <option value="anywhere">Touch anywhere (green screen)</option>
-      <option value="dot">Touch the dot</option>
+      <option value="touchAnywhere">Touch anywhere (dot grows, juice on a touch or the button)</option>
       <option value="buttonCue">Button cue (dot grows when juice is given by hand)</option>
-      <option value="buttonCueTouch">Touch or button cue (dot grows, juice on a touch or the button)</option>
-      <option value="releaseCue">Quick-release cue (touch anywhere, juice only if released quickly)</option>
       <option value="cueDotTouch">Touch the cue dot (dot grows, juice for touching the dot or the button)</option>
     </select>
     <label for="iti-min">Inter-trial interval (seconds)</label>
     <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
     <input id="iti-max" type="number" min="0" max="60" step="0.1" inputmode="decimal">
     <span id="iti-note" class="hint"></span>
-    <div id="dot-size-row" hidden>
-      <label for="dot-diameter">Dot size (pixels across)</label>
-      <input id="dot-diameter" type="number" min="10" max="3000" step="10" inputmode="numeric">
-    </div>
     <div id="cue-size-row" hidden>
       <label for="cue-small">Dot size (pixels across)</label>
       waiting <input id="cue-small" type="number" min="10" max="3000" step="10" inputmode="numeric">
       while juice flows <input id="cue-big" type="number" min="10" max="3000" step="10" inputmode="numeric">
     </div>
     <div id="release-row" hidden>
-      <label for="max-hold">Release within (milliseconds)</label>
-      <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric">
+      <label for="release-mode">Release</label>
+      <select id="release-mode">
+        <option value="none">No release needed (juice on touch)</option>
+        <option value="quick">Quick release (juice when the finger is lifted in time)</option>
+      </select>
+      <span id="max-hold-box" hidden>
+        within <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric" aria-label="Release within (milliseconds)"> ms
+      </span>
       <span id="release-note" class="hint"></span>
     </div>
     <div id="iti-opacity-row" hidden>
@@ -64,7 +63,7 @@
       <input id="cue-hit" type="number" min="5" max="3000" step="5" inputmode="numeric">
     </div>
     <span id="size-note" class="hint"></span>
-    <div id="dot-color-row" hidden>
+    <div id="dot-color-row">
       <label for="dot-color">Dot color</label>
       <input id="dot-color" type="color">
       <span id="dot-color-swatches">

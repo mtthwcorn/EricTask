@@ -5,49 +5,39 @@
 //
 //   Start screen  --(experimenter picks a task and taps Start)-->  trials repeat.
 //
-//   DOT task:
-//     [ITI: blank screen] -> [dot appears] -> hit     -> tone + juice -> ITI
-//                                          -> miss    -> penalty ITI
-//                                          -> timeout -> penalty ITI
+//   All three tasks show a small dot in the middle of a black screen. It
+//   grows big while juice flows, then shrinks back.
 //
-//   TOUCH-ANYWHERE task (first training step):
-//     [whole screen green] -> any touch = hit -> tone + juice -> (optional
-//     cooldown) -> next touch rewarded. By default the screen stays green the
-//     whole time (CONFIG.anywhereStayGreen). It waits indefinitely: no
-//     timeout, no misses.
+//   TOUCH-ANYWHERE task: a touch anywhere gives juice (mL per hit) and grows
+//     the dot. Its RELEASE option on the start screen:
+//       - no release needed: the juice starts on the touch;
+//       - quick release: the juice comes when the finger is LIFTED, and only
+//         if it was lifted within the release window (default 800 ms).
+//         Longer holds give nothing and are saved as 'holdTooLong' trials.
+//     After each reward, touches are counted but not rewarded for the
+//     inter-trial interval set on the start screen (the dot is faded then).
+//     Touch rewards are saved with outcome 'touchJuice'.
 //
-//   BUTTON-CUE task (classical pairing, experimenter-driven):
-//     A small green dot sits in the middle of a black screen. Whenever juice
-//     is given by hand (the Arduino's physical button, the volume keys, or the
-//     panel's "Give one reward now"), the dot grows big for the juice and then
-//     shrinks back. Touches give no juice; they are counted. Each hand-given
-//     reward is saved as one trial record (outcome 'manualJuice').
+//   BUTTON-CUE task (classical pairing, experimenter-driven): juice only by
+//     hand. Touches give no juice; they are counted.
 //
-//   QUICK-RELEASE CUE task: like the touch-or-button cue task (touch
-//     anywhere), but the juice comes on RELEASE, and only if the finger was
-//     lifted within the release window set on the start screen (default
-//     800 ms). Longer holds give nothing and are saved as 'holdTooLong'
-//     trials, to discourage long holds.
-//
-//   TOUCH-THE-CUE-DOT task: like the touch-or-button cue task below, but only
+//   TOUCH-THE-CUE-DOT task: like touch anywhere (no release needed), but only
 //     a touch ON the dot, within the hit radius set on the start screen,
 //     gives juice. Touches farther away are counted as misses.
 //
-//   TOUCH-OR-BUTTON CUE task: the same dot, but a touch anywhere on the
-//     screen ALSO gives juice (mL per hit) and grows the dot. After each
-//     reward, touches are counted but not rewarded for the inter-trial
-//     interval set on the start screen. Touch rewards are saved with outcome
-//     'touchJuice'; hand-given ones with 'manualJuice'.
+//   In all three, juice given by hand (the Arduino's physical button, the
+//   volume keys, or the panel's "Give one reward now") also grows the dot,
+//   and is saved as a trial with outcome 'manualJuice'.
 //
 //   Tap the hidden corners (top-left, top-right, top-left) to pause and open
 //   the experimenter panel: pump, export data, check the clock, resume, end.
 //
 // JUICE (same protocol as the lab's Block Fit game):
 //   The tablet talks to the Arduino pump directly over Bluetooth, using
-//   ble.mjs and rewards.mjs copied unchanged from Block Fit. On each hit, the
-//   mL typed in the panel is turned into a pump run time at the fixed
-//   90 mL/min rate and sent as ONE timed command. The next trial waits until
-//   the Arduino reports the pump has stopped; rewards never queue up.
+//   ble.mjs and rewards.mjs copied unchanged from Block Fit. On each reward,
+//   the mL typed in the panel is turned into a pump run time at the fixed
+//   90 mL/min rate and sent as ONE timed command. Rewards never queue up:
+//   one that comes while the pump is busy is skipped and logged.
 //
 //   Safety rules, also matching Block Fit:
 //   - Connecting never starts the motor.
@@ -63,9 +53,8 @@
 // PHYSICAL JUICE BUTTON (Eric Pump v3 firmware, see firmware/README.md):
 //   A button wired to the Arduino gives the dose saved ON THE ARDUINO, with or
 //   without the tablet. The tablet can't trigger or block it, but it sees the
-//   pump start and stop, so it (1) logs every button dose as an event, and
-//   (2) if the monkey earns a reward while a button dose is running, waits for
-//   the pump to finish and then gives the earned reward, instead of stopping.
+//   pump start and stop, so it logs every button dose and grows the dot. A
+//   touch that comes while a button dose is running gives no extra juice.
 //
 // PUMP SPEED (Eric Pump v4 firmware): the tablet sets the motor's power in
 // percent ([6, percent] command, read back from …a104…) for a gentler stream.
@@ -115,21 +104,20 @@ const els = {
   itiMin: $('iti-min'),
   itiMax: $('iti-max'),
   itiNote: $('iti-note'),
-  dotSizeRow: $('dot-size-row'),
   cueSizeRow: $('cue-size-row'),
-  dotDiameter: $('dot-diameter'),
   cueSmall: $('cue-small'),
   cueBig: $('cue-big'),
   cueHitRow: $('cue-hit-row'),
   cueHit: $('cue-hit'),
   releaseRow: $('release-row'),
+  releaseMode: $('release-mode'),
+  maxHoldBox: $('max-hold-box'),
   maxHold: $('max-hold'),
   releaseNote: $('release-note'),
   itiOpacityRow: $('iti-opacity-row'),
   itiOpacity: $('iti-opacity'),
   itiOpacityNote: $('iti-opacity-note'),
   sizeNote: $('size-note'),
-  dotColorRow: $('dot-color-row'),
   dotColor: $('dot-color'),
   dotColorSwatches: $('dot-color-swatches'),
   startJuiceBtn: $('start-juice-btn'),
@@ -202,6 +190,10 @@ const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
 const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
 const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembered
+// The three tasks (see "Which task" below), and their names for the panel.
+const TASK_MODES = ['touchAnywhere', 'buttonCue', 'cueDotTouch'];
+const TASK_NAMES = { touchAnywhere: 'touch anywhere', buttonCue: 'button cue', cueDotTouch: 'touch the cue dot' };
+const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task: 'quick' or 'none', remembered
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
 const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
 const ITI_OPACITY_KEY = 'nhp-touch-task-iti-opacity';     // cue dot opacity during the interval, remembered
@@ -218,20 +210,14 @@ function saveSetting(key, value) {
 // A number box's value; NaN when empty (Number('') would be 0).
 function fieldNumber(el) { return el.value === '' ? NaN : Number(el.value); }
 
-let dotColors = { dot: CONFIG.dotColor, cue: CONFIG.cueColor }; // current choice per task
+let dotColor = CONFIG.cueColor; // the dot color chosen on the start screen
 
 // ---------- Task state ----------
 let session = null;        // the current session record (null = no session)
-let state = 'idle';        // 'idle' | 'iti' | 'dotOn' | 'reward' | 'paused'
-let current = null;        // the trial currently on screen
+let state = 'idle';        // 'idle' | 'cue' (running) | 'paused'
 let trialNum = 0;
-let itiTimer = null;       // timer that ends the inter-trial interval
-let responseTimer = null;  // timer that ends the response window (timeout)
-let itiTouchCount = 0;     // touches between the end of one trial and the next dot
-let runToken = 0;          // goes up on every pause; lets a finishing reward
-                           // know if the task was paused while it ran
+let itiTouchCount = 0;     // touches that gave no juice since the last trial
 let counts = newCounts();
-let audioCtx = null;       // for the reward tone
 let wakeLock = null;       // keeps the screen from turning off
 let clockTimer = null;     // updates the live clock in the panel
 let lastPumpPhase = 'offline';
@@ -254,7 +240,7 @@ let deviceSpeedPct = null; // the speed the Arduino last reported
 let fillPulse = null;      // a fill/empty run in progress (a Promise), or null
 
 function newCounts() {
-  return { hit: 0, miss: 0, timeout: 0, aborted: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, saveErrors: 0 };
+  return { hit: 0, miss: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, saveErrors: 0 };
 }
 
 // "20261110T140322" style compact time for IDs
@@ -283,27 +269,28 @@ function logEvent(type, detail) {
 (async function startup() {
   els.version.textContent = 'v' + CONFIG.appVersion;
   document.documentElement.style.setProperty('--bg', CONFIG.backgroundColor);
-  els.dot.style.background = CONFIG.dotColor;
 
   // Remember the last subject name and reward size between sessions.
   els.subjectInput.value = loadSetting('lastSubject') || '';
   // Saved while typing too, so an automatic update's reload keeps it.
   els.subjectInput.addEventListener('input', () => saveSetting('lastSubject', els.subjectInput.value.trim()));
   els.rewardMl.value = loadSetting(REWARD_ML_KEY) ?? CONFIG.defaultRewardMl;
-  els.taskMode.value = loadSetting(TASK_MODE_KEY) || CONFIG.defaultTaskMode;
   els.pumpSpeed.value = loadSetting(PUMP_SPEED_KEY) || CONFIG.defaultPumpSpeedPct;
-  if (!els.taskMode.value) els.taskMode.value = 'anywhere';
+  loadTaskChoice();
   els.taskMode.addEventListener('change', () => {
     saveSetting(TASK_MODE_KEY, els.taskMode.value);
     loadItiFields(); // each task remembers its own interval
     showSizeFields();
-    showColorField(); // each task remembers its own dot color
-    refreshPump();   // the fill/empty button belongs to one task only
+    refreshPump();   // the fill/empty button belongs to the touch tasks only
+  });
+  els.releaseMode.addEventListener('change', () => {
+    saveSetting(RELEASE_MODE_KEY, els.releaseMode.value);
+    showSizeFields();
   });
   loadItiFields();
   for (const el of [els.itiMin, els.itiMax]) el.addEventListener('input', saveItiFields);
   loadSizeFields();
-  for (const el of [els.dotDiameter, els.cueSmall, els.cueBig, els.cueHit]) el.addEventListener('input', saveSizeFields);
+  for (const el of [els.cueSmall, els.cueBig, els.cueHit]) el.addEventListener('input', saveSizeFields);
   loadColorFields();
   els.dotColor.addEventListener('input', () => setDotColor(els.dotColor.value));
   els.dotColorSwatches.addEventListener('click', (e) => {
@@ -375,16 +362,40 @@ els.startPracticeBtn.addEventListener('click', () => startSession('practice'));
 // interval is drawn uniformly between them (type the same number twice for a
 // fixed interval). The values are remembered on the tablet for each task.
 
-function defaultItiMs(mode) {
-  return mode === 'anywhere' ? CONFIG.anywhereCooldownMs : isTouchCueMode(mode) ? [1000, 1000] : CONFIG.itiMs;
-}
-// The two dot-cue tasks (the dot grows while juice flows).
-// (A function declaration, so it can be used during startup above.)
-function isCueMode(mode) { return mode === 'buttonCue' || isTouchCueMode(mode); }
-// The dot-cue tasks where a touch can also give juice.
-function isTouchCueMode(mode) { return mode === 'buttonCueTouch' || mode === 'cueDotTouch' || mode === 'releaseCue'; }
+// ---------- Which task ----------
+// All three tasks show the dot in the middle, which grows while juice flows:
+//   'touchAnywhere' — a touch anywhere gives juice; with the quick-release
+//                     option, only if the finger is lifted in time
+//   'buttonCue'     — juice only by hand; touches are just counted
+//   'cueDotTouch'   — a touch on the dot gives juice
+// Hand rewards (physical button, volume keys, panel) work in all of them.
+// (Function declarations, so they can be used during startup above.)
+// (TASK_MODES and TASK_NAMES are with the other settings near the top.)
 
-// ---------- Release window (quick-release cue task) ----------
+// The tasks where a touch can give juice.
+function isTouchCueMode(mode) { return mode === 'touchAnywhere' || mode === 'cueDotTouch'; }
+// Start screen: is the touch-anywhere task's quick-release option chosen?
+function quickReleaseChosen() { return els.taskMode.value === 'touchAnywhere' && els.releaseMode.value === 'quick'; }
+// During a session: does a touch pay only on a quick release?
+function isQuickRelease() { return !!session && session.taskMode === 'touchAnywhere' && session.quickRelease; }
+
+// Restore the remembered task. v0.12 merged 'buttonCueTouch' and
+// 'releaseCue' into 'touchAnywhere' (with the release option), and removed
+// the green-screen 'anywhere' and 'dot' tasks: tablets that remembered one
+// of those start on the new task instead.
+function loadTaskChoice() {
+  let mode = loadSetting(TASK_MODE_KEY);
+  if (mode === 'buttonCueTouch' || mode === 'releaseCue') {
+    if (loadSetting(RELEASE_MODE_KEY) === null) saveSetting(RELEASE_MODE_KEY, mode === 'releaseCue' ? 'quick' : 'none');
+    const oldIti = loadSetting(itiKey(mode));
+    if (loadSetting(itiKey('touchAnywhere')) === null && oldIti !== null) saveSetting(itiKey('touchAnywhere'), oldIti);
+    mode = 'touchAnywhere';
+  }
+  els.taskMode.value = TASK_MODES.includes(mode) ? mode : CONFIG.defaultTaskMode;
+  els.releaseMode.value = loadSetting(RELEASE_MODE_KEY) === 'quick' ? 'quick' : 'none';
+}
+
+// ---------- Release (touch-anywhere task) ----------
 function loadMaxHold() {
   els.maxHold.value = loadSetting(MAX_HOLD_KEY) ?? CONFIG.maxHoldMs;
   readMaxHold();
@@ -397,7 +408,8 @@ function saveMaxHold() {
 function readMaxHold() {
   const v = fieldNumber(els.maxHold);
   const ok = Number.isFinite(v) && v >= 50 && v <= 10000;
-  const message = ok ? `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`
+  const message = !quickReleaseChosen() ? 'Juice as soon as a finger touches the screen.'
+    : ok ? `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`
     : 'Release window: enter a number from 50 to 10000 ms.';
   els.releaseNote.textContent = message;
   return { ok, ms: ok ? Math.round(v) : CONFIG.maxHoldMs, message };
@@ -426,7 +438,7 @@ function readItiOpacity() {
 
 function loadItiFields() {
   const saved = loadJSON(itiKey(els.taskMode.value));
-  const ms = Array.isArray(saved) && saved.length === 2 ? saved : defaultItiMs(els.taskMode.value);
+  const ms = Array.isArray(saved) && saved.length === 2 ? saved : CONFIG.itiMs;
   els.itiMin.value = ms[0] / 1000;
   els.itiMax.value = ms[1] / 1000;
   readIti();
@@ -450,24 +462,22 @@ function readIti() {
     ok = false; message = 'Enter two numbers from 0 to 60 seconds.';
   } else if (hi < lo) {
     ok = false; message = 'The second number must be at least the first.';
-  } else if ((els.taskMode.value === 'anywhere' || isTouchCueMode(els.taskMode.value)) && lo < 1) {
+  } else if (lo < 1) {
     message = 'Under 1 s makes Bluetooth reward failures more likely.';
   } else {
     message = lo === hi ? `Fixed ${lo} s after each trial.` : `Random ${lo}–${hi} s after each trial.`;
   }
-  if (ok && els.taskMode.value === 'dot') message += ` Plus ${CONFIG.errorPenaltyMs / 1000} s after a miss or timeout.`;
   els.itiNote.textContent = message;
   return { ok, ms: ok ? [Math.round(lo * 1000), Math.round(hi * 1000)] : null, message };
 }
 
 // ---------- Dot sizes (set on the start screen, in pixels across) ----------
-// "Touch the dot" shows one size; "Button cue" shows the waiting and the big
-// size. All three are remembered on the tablet and saved with each session.
+// The waiting and the big size, and the hit radius (touch-the-cue-dot task).
+// All are remembered on the tablet and saved with each session.
 
 function loadSizeFields() {
-  const s = { dot: 2 * CONFIG.dotRadiusPx, cueSmall: 2 * CONFIG.cueSmallRadiusPx, cueBig: 2 * CONFIG.cueBigRadiusPx, cueHit: CONFIG.cueHitRadiusPx };
+  const s = { cueSmall: 2 * CONFIG.cueSmallRadiusPx, cueBig: 2 * CONFIG.cueBigRadiusPx, cueHit: CONFIG.cueHitRadiusPx };
   Object.assign(s, loadJSON(SIZES_KEY));
-  els.dotDiameter.value = s.dot;
   els.cueSmall.value = s.cueSmall;
   els.cueBig.value = s.cueBig;
   els.cueHit.value = s.cueHit;
@@ -475,11 +485,11 @@ function loadSizeFields() {
 }
 
 function showSizeFields() {
-  els.dotSizeRow.hidden = els.taskMode.value !== 'dot';
-  els.cueSizeRow.hidden = !isCueMode(els.taskMode.value);
   els.cueHitRow.hidden = els.taskMode.value !== 'cueDotTouch';
-  els.releaseRow.hidden = els.taskMode.value !== 'releaseCue';
+  els.releaseRow.hidden = els.taskMode.value !== 'touchAnywhere';
+  els.maxHoldBox.hidden = !quickReleaseChosen();
   els.itiOpacityRow.hidden = !isTouchCueMode(els.taskMode.value);
+  readMaxHold();
   readSizes();
 }
 
@@ -488,65 +498,42 @@ function saveSizeFields() {
   if (r.ok) saveSetting(SIZES_KEY, r.sizes);
 }
 
-// ---------- Dot colors (set on the start screen) ----------
-// "Touch the dot" has its own color; all the cue tasks share one. Both are
-// remembered on the tablet, and the color used is saved with each session.
-
-function colorKey(mode) { return mode === 'dot' ? 'dot' : isCueMode(mode) ? 'cue' : null; }
+// ---------- Dot color (set on the start screen) ----------
+// One color for all three tasks, remembered on the tablet (stored as
+// { cue: color }, as before) and saved with each session.
 
 function loadColorFields() {
   const saved = loadJSON(COLORS_KEY) || {};
-  for (const k of ['dot', 'cue']) if (HEX_COLOR.test(saved[k] || '')) dotColors[k] = saved[k];
-  showColorField();
-}
-
-function showColorField() {
-  const k = colorKey(els.taskMode.value);
-  els.dotColorRow.hidden = !k;
-  if (k) els.dotColor.value = dotColors[k].toLowerCase();
+  if (HEX_COLOR.test(saved.cue || '')) dotColor = saved.cue.toLowerCase();
+  els.dotColor.value = dotColor;
 }
 
 function setDotColor(color) {
-  const k = colorKey(els.taskMode.value);
-  if (!k || !HEX_COLOR.test(color)) return;
-  dotColors[k] = color.toLowerCase();
-  els.dotColor.value = dotColors[k];
-  saveSetting(COLORS_KEY, dotColors);
+  if (!HEX_COLOR.test(color)) return;
+  dotColor = color.toLowerCase();
+  els.dotColor.value = dotColor;
+  saveSetting(COLORS_KEY, { cue: dotColor });
 }
 
-// Color for the current task's dot (null for touch-anywhere, which has no dot).
-function currentDotColor() {
-  const k = colorKey(els.taskMode.value);
-  return k ? dotColors[k] : null;
-}
-
-// Check the size boxes. Returns { ok, sizes: { dot, cueSmall, cueBig } (px across), message }.
+// Check the size boxes. Returns { ok, sizes: { cueSmall, cueBig, cueHit } (px), message }.
 function readSizes() {
-  const sizes = { dot: fieldNumber(els.dotDiameter), cueSmall: fieldNumber(els.cueSmall), cueBig: fieldNumber(els.cueBig), cueHit: fieldNumber(els.cueHit) };
+  const sizes = { cueSmall: fieldNumber(els.cueSmall), cueBig: fieldNumber(els.cueBig), cueHit: fieldNumber(els.cueHit) };
   const good = (v) => Number.isFinite(v) && v >= 10 && v <= 3000;
   const goodHit = (v) => Number.isFinite(v) && v >= 5 && v <= 3000;
-  const shortSide = Math.min(window.innerWidth, window.innerHeight);
   const mode = els.taskMode.value;
   let ok = true, message = '';
-  if (mode === 'dot') {
-    if (!good(sizes.dot)) { ok = false; message = 'Dot size: enter a number from 10 to 3000 pixels.'; }
-    else if (sizes.dot > shortSide) message = `Bigger than the screen's short side (${shortSide} px).`;
-    else message = `Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
-  } else if (isCueMode(mode)) {
-    if (!good(sizes.cueSmall) || !good(sizes.cueBig)) { ok = false; message = 'Dot sizes: enter numbers from 10 to 3000 pixels.'; }
-    else if (sizes.cueBig <= sizes.cueSmall) { ok = false; message = 'The "while juice flows" size must be bigger than the "waiting" size.'; }
-    else if (mode === 'cueDotTouch' && !goodHit(sizes.cueHit)) {
-      ok = false; message = 'Hit radius: enter a number from 5 to 3000 pixels.';
-    } else if (mode === 'cueDotTouch') {
-      const edge = sizes.cueHit - sizes.cueSmall / 2;
-      message = `Touches up to ${sizes.cueHit} px from the center count` +
-        (edge >= 0 ? ` (${Math.round(edge)} px beyond the dot's edge).` : ' (inside the dot only: smaller than the dot).') +
-        ` Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
-    } else message = `Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
-  }
+  if (!good(sizes.cueSmall) || !good(sizes.cueBig)) { ok = false; message = 'Dot sizes: enter numbers from 10 to 3000 pixels.'; }
+  else if (sizes.cueBig <= sizes.cueSmall) { ok = false; message = 'The "while juice flows" size must be bigger than the "waiting" size.'; }
+  else if (mode === 'cueDotTouch' && !goodHit(sizes.cueHit)) {
+    ok = false; message = 'Hit radius: enter a number from 5 to 3000 pixels.';
+  } else if (mode === 'cueDotTouch') {
+    const edge = sizes.cueHit - sizes.cueSmall / 2;
+    message = `Touches up to ${sizes.cueHit} px from the center count` +
+      (edge >= 0 ? ` (${Math.round(edge)} px beyond the dot's edge).` : ' (inside the dot only: smaller than the dot).') +
+      ` Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
+  } else message = `Screen is ${window.innerWidth} × ${window.innerHeight} px.`;
   els.sizeNote.textContent = message;
-  // Invalid boxes for the other task don't block this one: fall back to defaults.
-  if (!good(sizes.dot)) sizes.dot = 2 * CONFIG.dotRadiusPx;
+  // An invalid hit radius doesn't block the other tasks: fall back to the default.
   if (!goodHit(sizes.cueHit)) sizes.cueHit = CONFIG.cueHitRadiusPx;
   if (!good(sizes.cueSmall) || !good(sizes.cueBig) || sizes.cueBig <= sizes.cueSmall) {
     sizes.cueSmall = 2 * CONFIG.cueSmallRadiusPx; sizes.cueBig = 2 * CONFIG.cueBigRadiusPx;
@@ -563,7 +550,7 @@ async function startSession(rewardMode) {
   const sizeCheck = readSizes();
   if (!sizeCheck.ok) { els.startMsg.textContent = sizeCheck.message; return; }
   const holdCheck = readMaxHold();
-  if (els.taskMode.value === 'releaseCue' && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
+  if (quickReleaseChosen() && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
   saveMaxHold();
   const opacityCheck = readItiOpacity();
   if (isTouchCueMode(els.taskMode.value) && !opacityCheck.ok) { els.startMsg.textContent = opacityCheck.message; return; }
@@ -575,10 +562,9 @@ async function startSession(rewardMode) {
   }
   saveSetting('lastSubject', subject);
 
-  // These three must run right inside the tap (browsers require a user
-  // gesture for fullscreen and for sound), so they come before any "await".
+  // These must run right inside the tap (browsers require a user gesture
+  // for fullscreen), so they come before any "await".
   enterFullscreen();
-  unlockAudio();
   requestWakeLock();
   armBackTrap();
 
@@ -590,14 +576,14 @@ async function startSession(rewardMode) {
     sessionId: `${subject}_${compactIso(wall)}`,
     subject,
     appVersion: CONFIG.appVersion,
-    taskMode: els.taskMode.value,       // 'anywhere' or 'dot'
+    taskMode: els.taskMode.value,       // 'touchAnywhere', 'buttonCue' or 'cueDotTouch'
+    quickRelease: quickReleaseChosen(), // touch-anywhere task: juice only on a quick release
     itiMs: iti.ms,                      // inter-trial interval used [min, max] ms
-    dotDiameterPx: sizeCheck.sizes.dot,          // dot task
-    cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // button-cue task, waiting
-    dotColor: currentDotColor(),        // dot color used (null: touch-anywhere)
-    cueBigDiameterPx: sizeCheck.sizes.cueBig,     // button-cue task, juice flowing
+    cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // the dot while waiting
+    dotColor,                           // dot color used
+    cueBigDiameterPx: sizeCheck.sizes.cueBig,     // the dot while juice flows
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
-    maxHoldMs: holdCheck.ms,                      // quick-release cue task: release window
+    maxHoldMs: quickReleaseChosen() ? holdCheck.ms : null, // quick release: release window
     cueItiOpacityPct: opacityCheck.pct,           // touch-cue tasks: dot opacity during the interval
     rewardMode,                         // 'juice' or 'practice'
     pumpName: rewardMode === 'juice' ? (link.device?.name || 'pump') : null,
@@ -637,8 +623,7 @@ async function startSession(rewardMode) {
   els.cornerTL.hidden = false;
   els.cornerTR.hidden = false;
 
-  if (isCueMode(session.taskMode)) startCueWaiting();
-  else scheduleNextTrial(0);
+  startCueWaiting();
 }
 
 async function endSession() {
@@ -676,119 +661,10 @@ async function saveSession() {
 }
 
 // =============================================================================
-// TRIAL LOOP
+// TRIALS
 // =============================================================================
 
-// Blank screen for a random interval, then show the dot.
-function scheduleNextTrial(extraDelayMs) {
-  clearTimeout(itiTimer);
-  state = 'iti';
-  setArenaColor(betweenTrialsColor());
-  const [lo, hi] = session.itiMs; // set on the start screen
-  const delay = lo + Math.random() * (hi - lo) + (extraDelayMs || 0);
-  itiTimer = setTimeout(showDot, delay);
-}
-
-function pickDotPosition() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  if (CONFIG.dotPosition === 'center') return { x: w / 2, y: h / 2 };
-  // Keep the whole dot on screen and clear of the hidden 100 px corner zones.
-  const m = Math.max(CONFIG.edgeMarginPx, session.dotDiameterPx / 2 + 120);
-  // If the screen is too small for the margin, fall back to the center.
-  const x = w > 2 * m ? m + Math.random() * (w - 2 * m) : w / 2;
-  const y = h > 2 * m ? m + Math.random() * (h - 2 * m) : h / 2;
-  return { x, y };
-}
-
 function setArenaColor(color) { els.arena.style.background = color; }
-
-// Screen color during juice delivery and the inter-trial interval/cooldown.
-function betweenTrialsColor() {
-  return session && session.taskMode === 'anywhere' && CONFIG.anywhereStayGreen
-    ? CONFIG.anywhereColor : CONFIG.backgroundColor;
-}
-
-// Starts a trial: shows the dot (dot task) or turns the screen green
-// (touch-anywhere task).
-function showDot() {
-  itiTimer = null;
-  const anywhere = session.taskMode === 'anywhere';
-  const { x, y } = anywhere ? { x: null, y: null } : pickDotPosition();
-  const r = anywhere ? null : session.dotDiameterPx / 2;
-  trialNum++;
-
-  // Per-trial clock pair, read back to back (see notes at top of file).
-  const wall = Date.now();
-  const perf = performance.now();
-
-  current = {
-    sessionId: session.sessionId,
-    subject: session.subject,
-    trialNum,
-    taskMode: session.taskMode,        // 'anywhere' or 'dot'
-    trialStartIso: new Date(wall).toISOString(),
-    trialStartWallMs: wall,
-    trialStartPerfMs: perf,
-    wallMinusPerfMs: wall - perf,
-    dotX: x,
-    dotY: y,
-    dotRadiusPx: r,
-    hitRadiusPx: anywhere ? null : r + CONFIG.hitTolerancePx,
-    screenW: window.innerWidth,
-    screenH: window.innerHeight,
-    itiTouchesBefore: itiTouchCount,   // touches since the previous trial ended
-    dotOnsetPerfMs: null,              // dot or green-screen onset
-    outcome: null,                     // 'hit' | 'miss' | 'timeout' | 'aborted'
-    touchX: null,
-    touchY: null,
-    touchDistPx: null,
-    touchPerfMs: null,
-    rtMs: null,                        // reaction time = touch - dot onset
-    pointerType: null,                 // 'touch', 'pen' or 'mouse'
-    rewardMode: session.rewardMode,    // 'juice' or 'practice'
-    rewardPerfMs: null,                // when the reward was triggered (hits)
-    rewardRequestedMl: null,           // mL entered at the moment of the hit
-    rewardDurationMs: null,            // pump run time sent to the Arduino
-    rewardEstimatedMl: null,           // run time x 90 mL/min (an estimate)
-    rewardStatus: null,                // 'delivered', 'practice', or 'failed: ...'
-    rewardDonePerfMs: null,            // when the Arduino confirmed the stop
-    pumpSpeedPct: null,                // pump speed (%) used for this reward
-    rewardWaitMs: null,                // time spent waiting for a running button /
-                                       // manual dose to finish before this reward
-    trialEndWallMs: null,
-    trialEndPerfMs: null,
-    exported: 0,
-  };
-  itiTouchCount = 0;
-
-  // Draw the target: the whole screen green, or the dot.
-  if (anywhere) {
-    setArenaColor(CONFIG.anywhereColor);
-  } else {
-    drawDot(x, y, r);
-  }
-
-  // requestAnimationFrame runs just before the browser paints the next frame;
-  // its timestamp (perf clock) is our best estimate of target onset. It
-  // physically lights up on the display within about one frame after this.
-  const thisTrial = current;
-  requestAnimationFrame((t) => { if (current === thisTrial) thisTrial.dotOnsetPerfMs = t; });
-
-  state = 'dotOn';
-  // The dot task times out; the touch-anywhere task waits indefinitely.
-  if (!anywhere) responseTimer = setTimeout(() => endTrial('timeout', null), CONFIG.responseWindowMs);
-}
-
-function drawDot(x, y, r) {
-  els.dot.style.transition = 'none'; // (the button-cue task animates the dot)
-  els.dot.style.transform = 'none';
-  els.dot.style.background = session?.dotColor || CONFIG.dotColor;
-  els.dot.style.width = els.dot.style.height = `${2 * r}px`;
-  els.dot.style.left = `${x - r}px`;
-  els.dot.style.top = `${y - r}px`;
-  els.dot.hidden = false;
-}
 
 // Quick-release cue task: the finger being timed (null if none).
 let heldTouch = null;
@@ -800,7 +676,7 @@ function onTouchRelease(e) {
   if (!heldTouch || e.pointerId !== heldTouch.pointerId) return;
   const h = heldTouch;
   heldTouch = null;
-  if (!session || session.taskMode !== 'releaseCue' || state !== 'cue') return;
+  if (!isQuickRelease() || state !== 'cue') return;
   if (cueTrial) { cueTrial.touchesDuringCue++; return; } // a hand reward started meanwhile: don't judge it
   const holdMs = e.timeStamp - h.timeStamp;
   if (e.type === 'pointerup' && holdMs <= session.maxHoldMs) {
@@ -825,7 +701,7 @@ function saveHoldTooLong(h, e, holdMs) {
     wallMinusPerfMs: wall - perf,
     touchX: h.clientX, touchY: h.clientY, touchPerfMs: h.timeStamp, pointerType: h.pointerType,
     releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
-    holdMs, maxHoldMs: session.maxHoldMs,
+    holdMs, quickRelease: true, maxHoldMs: session.maxHoldMs,
     itiTouchesBefore: itiTouchCount,
     screenW: window.innerWidth, screenH: window.innerHeight,
     exported: 0,
@@ -836,7 +712,7 @@ function saveHoldTooLong(h, e, holdMs) {
 // Every touch on the task area comes here.
 els.arena.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (state === 'cue') {               // dot-cue tasks
+  if (state === 'cue') {
     if (cueTrial) cueTrial.touchesDuringCue++;       // dot already big: just count it
     else if (session.taskMode === 'cueDotTouch' && performance.now() >= touchLockedUntil) {
       // Only a touch within the hit radius of the dot's center counts.
@@ -844,64 +720,14 @@ els.arena.addEventListener('pointerdown', (e) => {
       if (d <= session.cueHitRadiusPx) touchReward(e, d);
       else { cueMissCount++; counts.miss++; }
     }
-    else if (session.taskMode === 'releaseCue' && performance.now() >= touchLockedUntil && !heldTouch) {
+    else if (isQuickRelease() && performance.now() >= touchLockedUntil && !heldTouch) {
       // Start timing the hold; the outcome is decided on release (below).
       heldTouch = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType };
     }
-    else if (session.taskMode === 'buttonCueTouch' && performance.now() >= touchLockedUntil) touchReward(e);
+    else if (session.taskMode === 'touchAnywhere' && !isQuickRelease() && performance.now() >= touchLockedUntil) touchReward(e);
     else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
-    return;
-  }
-  if (state === 'dotOn' && current) {
-    if (current.taskMode === 'anywhere') { endTrial('hit', e, null); return; }
-    const d = Math.hypot(e.clientX - current.dotX, e.clientY - current.dotY);
-    endTrial(d <= current.hitRadiusPx ? 'hit' : 'miss', e, d);
-  } else if (state === 'iti' || state === 'reward') {
-    itiTouchCount++;
-    const restart = session && session.taskMode === 'anywhere'
-      ? CONFIG.anywhereTouchRestartsCooldown : CONFIG.itiTouchRestartsDelay;
-    if (state === 'iti' && restart) scheduleNextTrial(0);
   }
 });
-
-// Finish the trial on screen. `e` is the touch event (null for timeout/abort).
-function endTrial(outcome, e, dist) {
-  if (state !== 'dotOn' || !current) return;
-  clearTimeout(responseTimer);
-  responseTimer = null;
-  els.dot.hidden = true;
-  setArenaColor(betweenTrialsColor()); // black during juice, unless staying green
-
-  const t = current;
-  current = null;
-  t.outcome = outcome;
-
-  if (e) {
-    t.touchX = e.clientX;
-    t.touchY = e.clientY;
-    t.touchDistPx = dist;
-    t.touchPerfMs = e.timeStamp;   // when the touch happened (perf clock)
-    t.pointerType = e.pointerType;
-    if (t.dotOnsetPerfMs !== null) t.rtMs = e.timeStamp - t.dotOnsetPerfMs;
-  }
-  t.trialEndWallMs = Date.now();
-  t.trialEndPerfMs = performance.now();
-  counts[outcome]++;
-
-  if (outcome === 'hit') {
-    t.rewardPerfMs = performance.now();
-    playTone(CONFIG.rewardToneHz, CONFIG.rewardToneMs, CONFIG.rewardToneVolume);
-    if (session.rewardMode === 'juice') {
-      deliverJuice(t); // saves the trial, waits for the pump, then continues
-      return;
-    }
-    t.rewardStatus = 'practice';
-  }
-
-  saveTrial(t);   // runs in the background; the next ITI starts right away
-  if (outcome === 'aborted') return; // pausing: don't start another trial
-  scheduleNextTrial(outcome === 'hit' ? 0 : CONFIG.errorPenaltyMs);
-}
 
 // Save a trial. The first save gives the trial its database key (trialKey);
 // saving it again later (with the reward result) overwrites the same record.
@@ -984,89 +810,6 @@ async function ensureSpeed() {
   if (speedSupported !== false && desiredSpeedPct() !== null && deviceSpeedPct !== desiredSpeedPct()) await applySpeed();
 }
 
-// Give juice for one hit, then start the next trial only once the pump has
-// confirmed it stopped. The mL value is read at the moment of the hit, so
-// editing it later affects the next hit, never the one being delivered.
-async function deliverJuice(t) {
-  state = 'reward';
-  const token = runToken;
-  const ml = fieldNumber(els.rewardMl);
-  t.rewardRequestedMl = Number.isFinite(ml) ? ml : null;
-
-  let plan;
-  try {
-    await ensureSpeed();
-    if (token !== runToken) { // paused while setting the speed: record it, give nothing
-      t.rewardStatus = 'failed: task paused before the reward started';
-      saveTrial(t);
-      return;
-    }
-    // throws if the amount is empty, outside 0.15–90 mL, or too long at this speed
-    plan = pulsePlan(ml, rewardSpeedPct());
-  } catch (err) {
-    t.rewardStatus = 'failed: ' + err.message;
-    counts.rewardFailures++;
-    saveTrial(t);
-    haltTask('No juice sent: ' + err.message);
-    return;
-  }
-  t.rewardDurationMs = plan.durationMs;
-  t.rewardEstimatedMl = plan.estimatedMl;
-  t.pumpSpeedPct = plan.speedPct;
-
-  const firstSave = saveTrial(t); // save now, in case the battery dies mid-reward
-  try {
-    // If a manual reward or a physical-button dose is running, let it finish
-    // first: the pump runs one reward at a time.
-    const waitStart = performance.now();
-    await waitForPumpFree();
-    t.rewardWaitMs = performance.now() - waitStart;
-    if (token !== runToken) throw new Error('Task paused before the reward started.');
-    await runner.pulse(plan.seconds);
-    t.rewardStatus = 'delivered';
-    t.rewardDonePerfMs = performance.now();
-    counts.rewardsDelivered++;
-  } catch (err) {
-    t.rewardStatus = 'failed: ' + err.message;
-    counts.rewardFailures++;
-  }
-  await firstSave;
-  await saveTrial(t); // update the same record with the reward result
-
-  if (token !== runToken) return; // the task was paused during the reward
-  if (t.rewardStatus === 'delivered') {
-    scheduleNextTrial(0);
-  } else if (CONFIG.autoRecover && link.phase !== 'offline') {
-    // Unattended: log it, make sure the pump is stopped, and carry on after
-    // the usual interval. (If the pump disconnected instead, the disconnect
-    // handler has already paused the task and started reconnecting.)
-    logEvent('rewardFailedContinuing', t.rewardStatus);
-    stopPumpQuietly();
-    scheduleNextTrial(session.taskMode === 'anywhere' ? 0 : CONFIG.errorPenaltyMs);
-  } else {
-    haltTask('Reward failed: ' + t.rewardStatus.slice(8));
-  }
-}
-
-// Resolves once no other dose is running (manual reward from the panel or keys,
-// or the Arduino's physical button). Rejects if the pump disconnects, or if it
-// stays busy longer than the longest possible dose (60 s) plus a margin.
-async function waitForPumpFree() {
-  if (fillPulse) await fillPulse;
-  if (manualPulse) await manualPulse;
-  if (pumpReady()) return;
-  await new Promise((resolve, reject) => {
-    const done = (fn, arg) => { link.removeEventListener('change', check); clearTimeout(timer); fn(arg); };
-    const check = () => {
-      if (link.phase === 'offline') done(reject, new Error(link.message || 'Pump disconnected.'));
-      else if (pumpReady()) done(resolve);
-    };
-    const timer = setTimeout(() => done(reject, new Error('The pump stayed busy too long.')), 65000);
-    link.addEventListener('change', check);
-    check();
-  });
-}
-
 // Read the dose saved for the Arduino's physical button, right after connecting.
 // Older firmware has no button: that's fine, the task works the same without it.
 async function readButtonDose() {
@@ -1088,28 +831,6 @@ async function readButtonDose() {
 // Stop the pump if it is connected; never throws.
 function stopPumpQuietly() {
   if (link.device?.gatt.connected) runner.stop().catch(() => {});
-}
-
-function unlockAudio() {
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  } catch (e) { console.warn('Audio unavailable', e); }
-}
-
-// A short beep made by the browser's built-in synthesizer (no sound file).
-function playTone(freqHz, durMs, volume) {
-  if (!audioCtx) return;
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  const t0 = audioCtx.currentTime;
-  const t1 = t0 + durMs / 1000;
-  osc.frequency.value = freqHz;
-  gain.gain.setValueAtTime(volume, t0);
-  gain.gain.exponentialRampToValueAtTime(0.001, t1); // fade out to avoid a click
-  osc.connect(gain).connect(audioCtx.destination);
-  osc.start(t0);
-  osc.stop(t1);
 }
 
 // =============================================================================
@@ -1221,7 +942,7 @@ async function touchReward(e, dist, hold) {
 
 async function giveManualReward(source, touch) {
   const note = (msg) => { els.pumpNote.hidden = false; els.pumpNote.textContent = msg; };
-  if (manualPulse || fillPulse || state === 'reward' || !pumpReady()) {
+  if (manualPulse || fillPulse || !pumpReady()) {
     const why = !link.device?.gatt.connected ? 'pump not connected' : 'a reward is already running';
     logEvent('manualRewardSkipped', `${source}: ${why}`);
     note(`Manual reward skipped (${why}).`);
@@ -1440,7 +1161,7 @@ function setCueBig(big) {
 // Juice given by hand has started: grow the dot and open a trial record.
 // `source` = 'physical button', 'key AudioVolumeUp', 'panel button', ...
 function cueJuiceStarted(source, plannedMs, speedPct, touch) {
-  if (!session || !isCueMode(session.taskMode) || state !== 'cue') return;
+  if (!session || state !== 'cue') return;
   if (cueTrial) finishCueTrial('superseded'); // (shouldn't happen: one dose at a time)
   clearTimeout(cueShrinkTimer);
   trialNum++;
@@ -1457,7 +1178,8 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     touchDistPx: touch?.touchDistPx ?? null, // touch-the-cue-dot task: distance from the dot's center
     holdMs: touch?.holdMs ?? null,               // quick-release cue task: how long the finger was down
     releasePerfMs: touch?.releasePerfMs ?? null, // quick-release cue task: when it was lifted
-    maxHoldMs: session.taskMode === 'releaseCue' ? session.maxHoldMs : null,
+    quickRelease: session.taskMode === 'touchAnywhere' ? session.quickRelease : null,
+    maxHoldMs: isQuickRelease() ? session.maxHoldMs : null,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     missesBefore: session.taskMode === 'cueDotTouch' ? cueMissCount : null, // touches outside the hit radius since the last reward
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
@@ -1520,14 +1242,9 @@ function finishCueTrial(note) {
 
 // Pause: stop everything (including the pump) and wait.
 function pauseTask() {
-  runToken++;                                       // cancels any reward in progress
   heldTouch = null;                                 // a hold in progress is not judged
   if (cueTrial) { if (!cueTrial.rewardStatus) cueTrial.rewardStatus = 'interrupted (task paused)'; finishCueTrial(); }
-  if (state === 'dotOn') endTrial('aborted', null); // record the interrupted trial
-  clearTimeout(itiTimer);
-  clearTimeout(responseTimer);
-  endCueIti(); // (the dot task shares the dot: never leave it faded)
-  itiTimer = responseTimer = null;
+  endCueIti();
   els.dot.hidden = true;
   setArenaColor(CONFIG.backgroundColor);
   stopPumpQuietly();
@@ -1603,8 +1320,7 @@ function resumeTask() {
   closeAdmin();
   enterFullscreen();
   requestWakeLock();
-  if (isCueMode(session.taskMode)) startCueWaiting();
-  else scheduleNextTrial(0);
+  startCueWaiting();
 }
 
 // =============================================================================
@@ -1820,10 +1536,10 @@ async function refreshAdminStatus() {
     const s = await storageSummary();
     const c = counts;
     const sessionLine = session
-      ? `<b>Session:</b> ${session.sessionId} (${session.taskMode === 'anywhere' ? 'touch anywhere' : 'dot'}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
-        `Trials ${trialNum}: ${c.hit} hit, ${c.miss} miss, ${c.timeout} timeout, ${c.aborted} aborted · ` +
+      ? `<b>Session:</b> ${session.sessionId} (${TASK_NAMES[session.taskMode] || session.taskMode}${session.quickRelease ? ', quick release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
+        `Trials ${trialNum}: ${c.hit} touch rewards, ${c.miss} misses · ` +
         `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
-        (session.taskMode === 'releaseCue' ? ` · held too long ${c.holdTooLong}` : '') +
+        (session.quickRelease ? ` · held too long ${c.holdTooLong}` : '') +
         (c.rewardFailures ? ` · <span class="warn">${c.rewardFailures} reward failures</span>` : '') +
         (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
       : '<b>No session running.</b><br>';

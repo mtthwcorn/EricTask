@@ -1,11 +1,12 @@
 # NHP Touch Task: setup and use guide
 
-This is a touch task that runs fully offline on an Android tablet. It has two task modes:
+This is a touch task that runs fully offline on an Android tablet. A small dot sits in the middle of a black screen and grows big while juice flows. It has three tasks:
 
-- **Touch anywhere** (first training step): the whole screen stays green, and any touch gives juice.
-- **Touch the dot**: only touches on the dot are rewarded.
+- **Touch anywhere**: any touch gives juice. Choose whether the finger must be lifted quickly (**quick release**) or not.
+- **Button cue**: juice is given by hand only, and the dot shows it.
+- **Touch the cue dot**: only touches on the dot give juice.
 
-Hits are rewarded with juice from the lab's Bluetooth Arduino pump, using the same protocol as the Block Fit game. Every trial is saved on the tablet as soon as it ends. You export the data to files whenever you choose.
+Rewards with juice from the lab's Bluetooth Arduino pump, using the same protocol as the Block Fit game. Every trial is saved on the tablet as soon as it ends. You export the data to files whenever you choose.
 
 ## Where it lives
 
@@ -20,7 +21,7 @@ The two apps share the site but are separate: each has its own home-screen icon,
 
 | File | What it does | Edit it? |
 |---|---|---|
-| `config.js` | All task settings: task mode, green color, cooldown, dot size, timings, tone, default reward size | **Yes**, this is where you tune the task |
+| `config.js` | All task settings: task, dot color and sizes, interval, release window, default reward size | **Yes**, this is where you tune the task |
 | `task.js` | The task, juice delivery, the clocks, and the experimenter panel | Only to change task logic |
 | `ble.mjs`, `rewards.mjs` | The Bluetooth pump protocol: exact copies of Block Fit's `game/ble.mjs` and `game/rewards.mjs` | **No.** A test fails if they differ from Block Fit's |
 | `storage.js` | Saving to the tablet's database, and exporting files | Rarely |
@@ -64,34 +65,40 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 
 - **Screen pinning:** Settings → Security → **App pinning** (the menu path varies by brand). Then open the app, open the app switcher, tap the app icon, and choose **Pin**. This matters even more now, because leaving the app pauses the task (see Part 3).
 - **Back button:** during a session the task absorbs Back presses, so Back does nothing, and fullscreen comes back on the next touch. Each press is logged as a `backPressed` event (and leaving fullscreen as `fullscreenExited`). Two Back presses with no touch in between can still get through, so keep screen pinning on too. After **End session**, Back works normally again.
-- Turn on **Do Not Disturb**, set **auto-rotate off** (locked in landscape), and set the volume so the reward tone is audible.
+- Turn on **Do Not Disturb** and set **auto-rotate off** (locked in landscape).
 
 ---
 
 ## Part 3: Daily use
 
 1. Open the app from its icon, type the **subject** name, and choose the **Task**:
-   - **Touch anywhere (green screen)**: the screen is green, and a touch gives juice. The screen then goes **black** during the juice and a **1-second inter-trial interval**, and turns green again when the next touch will be rewarded. Touches while it's black are counted but not rewarded. There are no timeouts or misses.
-     - To keep the screen green during the interval instead, set `anywhereStayGreen: true` in `config.js`.
-     - **Set the interval on the start screen** under **Inter-trial interval (seconds)**: type the same number twice for a fixed interval (for example 1 to 1), or two numbers for a random interval between them (for example 1 to 3). Each task remembers its own value on the tablet, and each session saves the interval it used (`itiMs`). Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
-     - To bring back a black cooldown screen after each reward (green as a cue for "touch now"), set `anywhereStayGreen: false` and a cooldown such as `anywhereCooldownMs: [1000, 1500]` in `config.js`.
-   - **Touch the dot**: the dot task described below. Set the dot's size on the start screen under **Dot size (pixels across)** (default 120). Dots always stay fully on screen and clear of the hidden corners.
-   - **Button cue (dot grows when juice is given by hand)**: a small green dot sits in the middle of a black screen. Whenever you give juice by hand, the dot grows big while the juice flows, then shrinks back. That includes the physical button wired to the Arduino, the volume buttons, and **Give one reward now** in the panel. It stays big for at least 0.6 s, even for a short dose. Set both sizes on the start screen under **Dot size (pixels across)**: *waiting* (default 80) and *while juice flows* (default 600). Touches give no juice; they're only counted. Use **Start with juice** so the tablet is connected to the pump: it can only see physical-button presses while connected. The inter-trial interval isn't used. Color and timing are under *Button-cue task* in `config.js`.
-   - **Touch or button cue (dot grows, juice on a touch or the button)**: the same dot as Button cue, with the same size boxes. A **touch anywhere** also gives juice (the **mL per hit**) and makes the dot grow. After each reward, touches are counted but don't give juice for the **inter-trial interval** set on the start screen (default 1 s), and touches while the dot is big don't give juice either. During that interval the small dot is faded, and it returns to full opacity when a touch will pay again. Set how faded on the start screen under **Dot opacity during the interval (%)**: 0 hides the dot, 100 leaves it unchanged (default 30). The tablet remembers it, and each session saves it as `cueItiOpacityPct`. Each touch trial records the interval that followed it as `itiAfterMs`. The physical button, the volume buttons and the panel button still work at any time. Touch rewards are saved with `outcome` = `touchJuice` and the touch position (`touchX`, `touchY`). Hand-given ones are saved as `manualJuice`. In a practice session, touches make the dot grow without juice.
-   - **Quick-release cue (touch anywhere, juice only if released quickly)**: like Touch or button cue (same dot, a touch anywhere), but the juice comes when the finger is **lifted**, and only if it was lifted within the **release window** set on the start screen (**Release within (milliseconds)**, default 800). A longer hold gives nothing and the dot doesn't grow. It's saved as a trial with `outcome` = `holdTooLong`, so hold times can be tracked; a touch the system cancels counts as too long too. Successful releases are saved as `touchJuice`. Each touch trial records `holdMs` (how long the finger was down), `releasePerfMs` and `maxHoldMs`, and the session saves `maxHoldMs`. The break after each reward, the fill/empty button and the hand rewards work as in Touch or button cue. The panel counts held-too-long touches. Only one finger is timed at a time; other fingers are counted but not judged.
-   - **Touch the cue dot (dot grows, juice for touching the dot or the button)**: like Touch or button cue, but only a touch **on the dot** gives juice: within the **hit radius**, in pixels from the dot's center, set on the start screen (default 80; the waiting dot is 80 across, so 80 reaches 40 px beyond its edge). The note under the box says how far beyond the dot's edge touches count. Touches farther away are counted as misses and give nothing. The break after each reward, the fill/empty button and the hand rewards all work as in Touch or button cue. Each touch reward records how far from the center the touch was (`touchDistPx`), the hit radius (`hitRadiusPx`), and how many misses came before it (`missesBefore`). The session saves the hit radius as `cueHitRadiusPx`.
+   - **Touch anywhere (dot grows, juice on a touch or the button)**: a **touch anywhere** gives juice (the **mL per hit**) and makes the dot grow. Choose the **Release** option on the start screen:
+     - **No release needed**: the juice starts as soon as a finger touches the screen.
+     - **Quick release**: the juice comes when the finger is **lifted**, and only if it was lifted within the release window typed next to it (in ms, default 800). A longer hold gives nothing and the dot doesn't grow. It's saved as a trial with `outcome` = `holdTooLong`, so hold times can be tracked; a touch the system cancels counts as too long too. Each touch trial records `holdMs` (how long the finger was down), `releasePerfMs` and `maxHoldMs`. The panel counts held-too-long touches. Only one finger is timed at a time; other fingers are counted but not judged.
 
-   The choice is remembered for next time and saved with each session. Dot sizes are remembered too; the note under them shows the screen's size in pixels for reference. Each session saves the sizes it used (`dotDiameterPx`, `cueSmallDiameterPx`, `cueBigDiameterPx`).
+     Sessions and trials save the choice as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`.
+   - **Button cue (dot grows when juice is given by hand)**: whenever you give juice by hand, the dot grows big while the juice flows, then shrinks back. That includes the physical button wired to the Arduino, the volume buttons, and **Give one reward now** in the panel. Touches give no juice; they're only counted. Use **Start with juice** so the tablet is connected to the pump: it can only see physical-button presses while connected. The inter-trial interval isn't used.
+   - **Touch the cue dot (dot grows, juice for touching the dot or the button)**: like Touch anywhere (no release needed), but only a touch **on the dot** gives juice: within the **hit radius**, in pixels from the dot's center, set on the start screen (default 80; the waiting dot is 80 across, so 80 reaches 40 px beyond its edge). The note under the box says how far beyond the dot's edge touches count. Touches farther away are counted as misses and give nothing. Each touch reward records how far from the center the touch was (`touchDistPx`), the hit radius (`hitRadiusPx`), and how many misses came before it (`missesBefore`). The session saves the hit radius as `cueHitRadiusPx`.
 
-   **Dot color** is set on the start screen too, with a color picker and quick buttons for cyan, white, green, yellow and red. *Touch the dot* starts as cyan and the cue tasks as green (the cue tasks share one color). The colors are remembered on the tablet, and each session saves the color it used (`dotColor`).
+   In all three tasks:
+   - The dot stays big for at least 0.6 s, even for a short dose. Set both sizes on the start screen under **Dot size (pixels across)**: *waiting* (default 80) and *while juice flows* (default 600).
+   - Hand rewards (the physical button, the volume buttons and the panel button) work at any time and grow the dot. They're saved with `outcome` = `manualJuice`; touch rewards with `outcome` = `touchJuice` and the touch position (`touchX`, `touchY`). In a practice session, touches make the dot grow without juice.
+   - **Inter-trial interval** (touch tasks): after each reward, touches are counted but don't give juice for the interval set on the start screen (default 1 s), and touches while the dot is big don't give juice either. Type the same number twice for a fixed interval (for example 1 to 1), or two numbers for a random interval between them (for example 1 to 3). Each task remembers its own value, and each session saves it as `itiMs`. Each touch trial records the interval that followed it as `itiAfterMs`. Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
+   - **Dot opacity during the interval (%)** (touch tasks): the small dot is faded during the interval, and returns to full opacity when a touch will pay again. 0 hides the dot, 100 leaves it unchanged (default 30). The tablet remembers it, and each session saves it as `cueItiOpacityPct`.
+
+   The choice is remembered for next time and saved with each session. Dot sizes are remembered too; the note under them shows the screen's size in pixels for reference. Each session saves the sizes it used (`cueSmallDiameterPx`, `cueBigDiameterPx`).
+
+   **Dot color** is set on the start screen too, with a color picker and quick buttons for cyan, white, green, yellow and red. It starts as green, and the three tasks share it. The color is remembered on the tablet, and each session saves the color it used (`dotColor`).
+
+   *Before v0.12 there were two more tasks, a green-screen "Touch anywhere" and "Touch the dot". They were removed. "Touch or button cue" and "Quick-release cue" became the new Touch anywhere, without and with quick release. A tablet that had one of them selected opens on the new task with the matching Release choice and its old interval.*
 2. Tap **Connect pump**. Enter **mL per hit**; the screen shows the matching pump run time at 90 mL/min.
-3. Tap **Start with juice**. This button stays disabled until the pump is connected and the amount is valid. **Start practice (no juice)** runs the task with only the tone; the pump is never used.
-4. On each hit, the tone plays and the tablet sends **one timed command** to the pump. The next trial starts only after the Arduino confirms the pump has stopped, so rewards never queue up.
+3. Tap **Start with juice**. This button stays disabled until the pump is connected and the amount is valid. **Start practice (no juice)** runs the task without juice; the pump is never used.
+4. On each rewarded touch, the tablet sends **one timed command** to the pump. Rewards never queue up: a touch while the pump is still running gives no extra juice.
 5. To open the **experimenter panel**, tap the invisible **top-left, top-right, top-left** corners within 3 seconds. This pauses the task and stops the pump. In the panel you can:
    - connect or disconnect the pump
-   - change **mL per hit**. The new amount applies from the next hit; the reward being delivered keeps the amount that was set when the hit happened.
+   - change **mL per hit**. The new amount applies from the next reward; the reward being delivered keeps its amount.
    - **Give one reward now**, for hand-shaping or priming the line (logged as an event)
-   - **Fill/empty pump** (touch-or-button cue task only; see below)
+   - **Fill/empty pump** (touch tasks only; see below)
    - **Stop pump**
    - export data, log a clock check, **Resume task**, or **End session**
 
@@ -105,9 +112,9 @@ The pump box (on the start screen and in the experimenter panel) has **Pump spee
 - **Applied automatically:** the Arduino resets to 100% whenever it connects, so the task sends your speed after each connection and checks it before every reward. Changes apply from the next reward. The value is remembered on the tablet, and each trial records the speed used (`pumpSpeedPct`).
 - **Physical button:** while the task has lowered the speed, a button press runs the button's saved duration at that speed, so it gives proportionally less juice.
 
-### Fill/empty pump (touch-or-button cue task)
+### Fill/empty pump (touch tasks)
 
-When **Touch or button cue** is selected, the pump box has a **Fill/empty pump** button. Use it to fill the line with juice before a session, or to run the line out afterward.
+When **Touch anywhere** or **Touch the cue dot** is selected, the pump box has a **Fill/empty pump** button. Use it to fill the line with juice before a session, or to run the line out afterward.
 
 - **One tap runs 6 mL at 100% speed** (a 4 s run). Set the amount and speed in `config.js`: `fillPumpMl` (0.15–90) and `fillPumpSpeedPct` (10–100). The note beside the button shows the current values and run time.
 - **The task's own settings aren't changed.** When the run ends, the Arduino goes back to the **Pump speed (%)** in the box, and rewards keep using **mL per hit**. Tap **Stop pump** to end a run early; the speed is restored then too.
@@ -119,7 +126,7 @@ When **Touch or button cue** is selected, the pump box has a **Fill/empty pump**
 Matt's **Eric Pump v3** firmware adds a push button wired to the Arduino (D2 to GND). Wiring, firmware upload and dose setup are in `firmware/README.md`; set the button's dose at `https://churchland-block-fit.vercel.app/pump/#settings`.
 
 - **Pressing it during the task gives juice right away.** The Arduino handles the button itself, using the dose saved on the Arduino, not the task's **mL per hit**. It works whether or not the tablet is connected, even when the task is paused.
-- **The task waits instead of stopping.** If the monkey earns a reward while a button dose is running, the task waits for the pump to stop and then gives the earned reward. The wait is recorded in `rewardWaitMs`.
+- **No double juice.** A touch while a button dose is running gives no extra juice; the dot already shows the button dose.
 - **Every press is logged** as events (`physicalButtonStart`, `physicalButtonReward`) with timestamps and an estimated volume. The panel shows the count, and the pump box shows the button's saved dose, read from the Arduino when you connect. If it says *not detected*, the Arduino still has older firmware.
 - **Rare case:** if the button is pressed within a few hundredths of a second of the tablet starting its own reward, the Arduino keeps only one of them. The task may then stop with "pump stopped early". Open the panel and tap **Resume task**.
 
@@ -142,7 +149,7 @@ With `autoRecover: true` in `config.js` (the default), pump problems don't need 
 - **If the pump disconnects,** the screen goes black and the tablet tries to reconnect to the **same pump** every 5 seconds, without opening Chrome's Bluetooth list. Once it's back, the task resumes by itself (events `autoReconnected` and `autoResumed`).
 - **Missed rewards are never replayed,** and the task never runs trials while the pump is disconnected.
 - **Opening the experimenter panel stops the automatic reconnecting,** so you're in control; tap **Resume task** when ready.
-- **Still needs you:** the app going to the background, or the reward amount being empty or invalid.
+- **Still needs you:** the app going to the background.
 
 Set `autoRecover: false` to have the task stop and wait for you on any pump problem.
 
@@ -150,9 +157,10 @@ Set `autoRecover: false` to have the task stop and wait for you on any pump prob
 
 These are the same safety rules as Block Fit. The task **stops on a black screen** and waits for you if:
 
-- a reward fails: the pump disconnects, the pump stops early, or there's no stop confirmation
-- the amount is empty or outside 0.15–90 mL when a hit happens
+- the pump disconnects during a juice session
 - the app goes to the background
+
+A touch reward that can't be given (the amount is empty or outside 0.15–90 mL, the pump is still busy, or it stops early) doesn't stop the task: it's skipped, logged as a `manualRewardSkipped` or `manualReward` event with the reason, and shown in the pump box.
 
 A dim line at the bottom of the screen says why. The panel does **not** open by itself, so the monkey can't press its buttons. Open it with the corner taps, fix the problem (for example, reconnect the pump), and tap **Resume task**. A juice session won't resume until the pump is connected. **A missed reward is never replayed.**
 
@@ -203,35 +211,27 @@ Each check stores `offsetMs`, which is tablet time minus reference time (positiv
 
 ### Trial fields (CSV columns)
 
+Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice` for juice given by hand. A quick-release touch held too long is a `holdTooLong` record.
+
 | Field | Meaning |
 |---|---|
 | `trialNum`, `sessionId`, `subject` | Trial number within the session, the session ID, and the subject name |
-| `taskMode` | `anywhere` or `dot` |
+| `taskMode` | `touchAnywhere`, `buttonCue` or `cueDotTouch` (older data: `buttonCueTouch`, `releaseCue`, `anywhere`, `dot`) |
+| `quickRelease` | Touch anywhere: `true` for quick release, `false` for no release needed (empty in the other tasks) |
+| `outcome` | `touchJuice`, `manualJuice` or `holdTooLong` |
 | `trialStartWallMs`, `trialStartPerfMs`, `wallMinusPerfMs` | The per-trial clock pair, and their difference |
-| `dotOnsetPerfMs` | Start of the display frame that drew the dot (or turned the screen green). It can be up to one frame *before* `trialStartPerfMs`; that is expected. |
-| `touchPerfMs`, `rtMs` | Time of the touch, and reaction time (`touchPerfMs − dotOnsetPerfMs`). In touch-anywhere mode this is the latency from green onset to the touch. |
-| `outcome` | `hit`, `miss`, `timeout`, or `aborted` (the panel was opened while the dot was up) |
-| `dotX`, `dotY`, `touchX`, `touchY`, `touchDistPx` | Positions in CSS pixels from the top-left corner, and the distance between dot and touch. In touch-anywhere mode only `touchX`/`touchY` are filled; the dot fields are empty. |
-| `dotRadiusPx`, `hitRadiusPx` | Visible dot radius, and the radius that counts as a hit |
-| `itiTouchesBefore` | Number of touches since the previous trial ended (during the reward and the blank interval or cooldown) |
-| `rewardMode` | `juice` or `practice` |
-| `rewardPerfMs` | When the hit triggered the reward |
-| `rewardRequestedMl` | mL per hit at the moment of the hit |
-| `rewardDurationMs` | Pump run time sent to the Arduino |
-| `rewardEstimatedMl` | `rewardDurationMs` × 90 mL/min. This is an **estimate**, not measured flow |
-| `rewardStatus` | `delivered` (the Arduino confirmed a full run), `practice`, or `failed: <reason>` |
-| `rewardDonePerfMs` | When the Arduino confirmed the pump stopped |
-| `rewardWaitMs` | Time the reward waited for a running physical-button or manual dose to finish |
-| `pumpSpeedPct` | Pump speed (%) used for this reward |
-
-In the **button-cue task**, each hand-given reward is one trial record with `outcome` = `manualJuice`, plus:
-
-| Field | Meaning |
-|---|---|
-| `rewardSource` | `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |
+| `rewardSource` | `touch`, `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |
+| `touchX`, `touchY`, `touchPerfMs`, `pointerType` | Where and when the rewarded touch was, in CSS pixels from the top-left corner |
+| `touchDistPx`, `hitRadiusPx`, `missesBefore` | Touch the cue dot: distance from the dot's center, the hit radius, and misses since the last reward |
+| `holdMs`, `releasePerfMs`, `maxHoldMs` | Quick release: how long the finger was down, when it was lifted, and the release window |
 | `rewardStartPerfMs`, `rewardEndPerfMs` | When the juice started and stopped. For the physical button, this is when the tablet *saw* the pump start, a few hundredths of a second after the press. |
+| `rewardDurationMs` | Pump run time |
+| `rewardEstimatedMl` | Run time × 90 mL/min × speed. This is an **estimate**, not measured flow |
+| `rewardStatus` | `delivered`, `practice`, or `failed: <reason>` |
+| `pumpSpeedPct` | Pump speed (%) used for this reward |
 | `cueGrowPerfMs`, `cueShrinkPerfMs` | When the dot started growing and started shrinking back |
-| `itiTouchesBefore`, `touchesDuringCue` | Touches since the previous hand reward, and touches while the dot was big |
+| `itiTouchesBefore`, `touchesDuringCue` | Touches that gave no juice since the previous trial, and touches while the dot was big |
+| `itiAfterMs` | Touch tasks: the inter-trial interval that followed this trial |
 | `trialEndWallMs`, `trialEndPerfMs` | The clock pair at the end of the trial |
 
 ### Loading in Python
