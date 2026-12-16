@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.12.4',
+  appVersion: '0.12.5',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -59,6 +59,9 @@ const CONFIG = {
   // Touch-anywhere task, quick release: juice only if the finger is lifted
   // within this many ms of touching down (default only; set on the start screen).
   maxHoldMs: 800,
+  // Touch-anywhere task, quick and any release: holds shorter than this many
+  // ms give nothing (0 = no minimum; default only; set on the start screen).
+  minHoldMs: 0,
   // (The two invisible 100 px corner zones for the experimenter panel stay
   // active, so touches in the very top-left/top-right corners do not count.)
 

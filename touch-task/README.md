@@ -76,8 +76,9 @@ The repository's `vercel.json` makes every deployment do four things, in order:
      - **No release needed**: the juice starts as soon as a finger touches the screen.
      - **Quick release**: the juice comes when the finger is **lifted**, and only if it was lifted within the release window typed next to it (in ms, default 800). A longer hold gives nothing and the dot doesn't grow. It's saved as a trial with `outcome` = `holdTooLong`, so hold times can be tracked; a touch the system cancels counts as too long too. Each touch trial records `holdMs` (how long the finger was down), `releasePerfMs` and `maxHoldMs`. The panel counts held-too-long touches. Only one finger is timed at a time; other fingers are counted but not judged.
      - **Any release**: like quick release, but with no time limit. The monkey can hold as long as it likes; the juice comes, and the dot grows, only when the finger is **lifted**. Each touch trial records `holdMs` and `releasePerfMs`. A touch the system cancels (for example, the hand slides off into a system gesture) gives nothing and is saved with `outcome` = `touchCancelled`.
+     - **Minimum hold** (quick and any release): the **held at least … ms** box. A finger lifted sooner gives nothing, the dot doesn't grow, and it's saved with `outcome` = `holdTooShort`. Use it if the screen loses track of a paw for a moment and a still-resting hand looks like a quick lift. 0 turns it off (the default). For quick release it must be shorter than the release window, so the juice comes for a lift between the two. The tablet remembers it; sessions and trials save it as `minHoldMs`, and the panel counts held-too-short touches.
 
-     Sessions and trials save the choice as `releaseMode` (`none`, `quick` or `any`) and as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`.
+     Sessions and trials save the choice as `releaseMode` (`none`, `quick` or `any`) and as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`; quick and any release also save `minHoldMs`.
    - **Button cue (dot grows when juice is given by hand)**: whenever you give juice by hand, the dot grows big while the juice flows, then shrinks back. That includes the physical button wired to the Arduino, the volume buttons, and **Give one reward now** in the panel. Touches give no juice; they're only counted. Use **Start with juice** so the tablet is connected to the pump: it can only see physical-button presses while connected. The inter-trial interval isn't used.
    - **Touch the cue dot (touch the dot and let go for juice, or the button)**: the dot waits **faded** (the *before touch* opacity, below). A touch **on the dot** brings it to full opacity, and when that finger is **lifted** (however long it was held) the juice starts and the dot grows. Only touches within the **hit radius** count: in pixels from the dot's center, set on the start screen (default 80; the waiting dot is 80 across, so 80 reaches 40 px beyond its edge). The note under the box says how far beyond the dot's edge touches count. Touches farther away are counted as misses and give nothing. Each touch reward records how far from the center the touch was (`touchDistPx`), the hit radius (`hitRadiusPx`), how many misses came before it (`missesBefore`), how long the finger was down (`holdMs`) and when it was lifted (`releasePerfMs`). A touch on the dot that the system cancels gives nothing, and the dot fades again; it's saved with `outcome` = `touchCancelled`. Only one finger is timed at a time. The session saves the hit radius as `cueHitRadiusPx`. (Before v0.12.3, this task gave juice as soon as the dot was touched.)
 
@@ -213,7 +214,7 @@ Each check stores `offsetMs`, which is tablet time minus reference time (positiv
 
 ### Trial fields (CSV columns)
 
-Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice` for juice given by hand. A quick-release touch held too long is a `holdTooLong` record; an any-release or cue-dot touch the system cancelled is a `touchCancelled` record.
+Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice` for juice given by hand. A quick-release touch held too long is a `holdTooLong` record, a quick- or any-release touch lifted before the minimum hold is a `holdTooShort` record, and an any-release or cue-dot touch the system cancelled is a `touchCancelled` record.
 
 | Field | Meaning |
 |---|---|
@@ -221,12 +222,12 @@ Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice
 | `taskMode` | `touchAnywhere`, `buttonCue` or `cueDotTouch` (older data: `buttonCueTouch`, `releaseCue`, `anywhere`, `dot`) |
 | `releaseMode` | Touch anywhere: `none`, `quick` or `any` (empty in the other tasks; missing before v0.12.2) |
 | `quickRelease` | Touch anywhere: `true` for quick release, `false` otherwise (empty in the other tasks) |
-| `outcome` | `touchJuice`, `manualJuice`, `holdTooLong` or `touchCancelled` |
+| `outcome` | `touchJuice`, `manualJuice`, `holdTooLong`, `holdTooShort` or `touchCancelled` |
 | `trialStartWallMs`, `trialStartPerfMs`, `wallMinusPerfMs` | The per-trial clock pair, and their difference |
 | `rewardSource` | `touch`, `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |
 | `touchX`, `touchY`, `touchPerfMs`, `pointerType` | Where and when the rewarded touch was, in CSS pixels from the top-left corner |
 | `touchDistPx`, `hitRadiusPx`, `missesBefore` | Touch the cue dot: distance from the dot's center, the hit radius, and misses since the last reward |
-| `holdMs`, `releasePerfMs`, `maxHoldMs` | Quick and any release, and Touch the cue dot: how long the finger was down and when it was lifted; quick release also has the release window |
+| `holdMs`, `releasePerfMs`, `maxHoldMs`, `minHoldMs` | Quick and any release, and Touch the cue dot: how long the finger was down and when it was lifted; quick release also has the release window, and quick and any release the minimum hold |
 | `rewardStartPerfMs`, `rewardEndPerfMs` | When the juice started and stopped. For the physical button, this is when the tablet *saw* the pump start, a few hundredths of a second after the press. |
 | `rewardDurationMs` | Pump run time |
 | `rewardEstimatedMl` | Run time × 90 mL/min × speed. This is an **estimate**, not measured flow |

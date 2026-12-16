@@ -14,6 +14,8 @@
 //       - quick release: the juice comes when the finger is LIFTED, and only
 //         if it was lifted within the release window (default 800 ms).
 //         Longer holds give nothing and are saved as 'holdTooLong' trials.
+//       Both release options also have a MINIMUM hold (default 0 = none):
+//         shorter holds give nothing and are saved as 'holdTooShort' trials.
 //       - any release: the juice comes when the finger is LIFTED, however
 //         long it was held. A touch the system cancels gives nothing and is
 //         saved as a 'touchCancelled' trial.
@@ -120,6 +122,8 @@ const els = {
   releaseMode: $('release-mode'),
   maxHoldBox: $('max-hold-box'),
   maxHold: $('max-hold'),
+  minHoldBox: $('min-hold-box'),
+  minHold: $('min-hold'),
   releaseNote: $('release-note'),
   itiOpacityRow: $('iti-opacity-row'),
   itiOpacity: $('iti-opacity'),
@@ -206,6 +210,7 @@ const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task
 const RELEASE_MODES = ['none', 'quick', 'any'];
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
 const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
+const MIN_HOLD_KEY = 'nhp-touch-task-min-hold';           // quick/any release: minimum hold, remembered
 const ITI_OPACITY_KEY = 'nhp-touch-task-iti-opacity';     // cue dot opacity during the interval, remembered
 const PRE_TOUCH_OPACITY_KEY = 'nhp-touch-task-pre-touch-opacity'; // touch-the-cue-dot: opacity before a touch, remembered
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -251,7 +256,7 @@ let deviceSpeedPct = null; // the speed the Arduino last reported
 let fillPulse = null;      // a fill/empty run in progress (a Promise), or null
 
 function newCounts() {
-  return { hit: 0, miss: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, saveErrors: 0 };
+  return { hit: 0, miss: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, holdTooShort: 0, saveErrors: 0 };
 }
 
 // "20261110T140322" style compact time for IDs
@@ -309,7 +314,7 @@ function logEvent(type, detail) {
     if (c) setDotColor(c);
   });
   loadMaxHold();
-  els.maxHold.addEventListener('input', saveMaxHold);
+  for (const el of [els.maxHold, els.minHold]) el.addEventListener('input', saveMaxHold);
   loadItiOpacity();
   for (const el of [els.itiOpacity, els.preTouchOpacity]) el.addEventListener('input', saveItiOpacity);
 
@@ -413,24 +418,36 @@ function loadTaskChoice() {
 }
 
 // ---------- Release (touch-anywhere task) ----------
+// Start screen: is quick or any release chosen (juice when the finger is lifted)?
+function releaseChosen() { return els.taskMode.value === 'touchAnywhere' && els.releaseMode.value !== 'none'; }
 function loadMaxHold() {
   els.maxHold.value = loadSetting(MAX_HOLD_KEY) ?? CONFIG.maxHoldMs;
+  els.minHold.value = loadSetting(MIN_HOLD_KEY) ?? CONFIG.minHoldMs;
   readMaxHold();
 }
 function saveMaxHold() {
   const r = readMaxHold();
-  if (r.ok) saveSetting(MAX_HOLD_KEY, String(r.ms));
+  if (r.maxOk) saveSetting(MAX_HOLD_KEY, String(r.ms));
+  if (r.minOk) saveSetting(MIN_HOLD_KEY, String(r.minMs));
 }
-// Check the box. Returns { ok, ms, message }.
+// Check the release boxes (minimum hold; quick release: the window).
+// Returns { ok, ms (window), minMs, maxOk, minOk, message }.
 function readMaxHold() {
-  const v = fieldNumber(els.maxHold);
-  const ok = Number.isFinite(v) && v >= 50 && v <= 10000;
-  const message = els.releaseMode.value === 'any' ? 'Juice when the finger is lifted, however long it was held.'
-    : !quickReleaseChosen() ? 'Juice as soon as a finger touches the screen.'
-    : ok ? `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`
-    : 'Release window: enter a number from 50 to 10000 ms.';
+  const v = fieldNumber(els.maxHold), min = fieldNumber(els.minHold);
+  const maxOk = Number.isFinite(v) && v >= 50 && v <= 10000;
+  const minOk = Number.isFinite(min) && min >= 0 && min <= 10000;
+  const quick = quickReleaseChosen();
+  const ok = minOk && (!quick || (maxOk && min < v));
+  const atLeast = min > 0 ? ` after holding at least ${min} ms` : '';
+  const message = !releaseChosen() ? 'Juice as soon as a finger touches the screen.'
+    : !minOk ? 'Minimum hold: enter a number from 0 to 10000 ms (0 = none).'
+    : !quick ? `Juice when the finger is lifted${atLeast || ', however long it was held'}.${min > 0 ? ' Shorter holds give nothing.' : ''}`
+    : !maxOk ? 'Release window: enter a number from 50 to 10000 ms.'
+    : !ok ? 'The minimum hold must be shorter than the release window.'
+    : min > 0 ? `Juice only if the finger is lifted between ${min} and ${v} ms after touching down. Shorter and longer holds give nothing.`
+    : `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`;
   els.releaseNote.textContent = message;
-  return { ok, ms: ok ? Math.round(v) : CONFIG.maxHoldMs, message };
+  return { ok, maxOk, minOk, ms: maxOk ? Math.round(v) : CONFIG.maxHoldMs, minMs: minOk ? Math.round(min) : CONFIG.minHoldMs, message };
 }
 
 // ---------- Dot opacity: before a touch and during the interval ----------
@@ -511,6 +528,7 @@ function showSizeFields() {
   els.cueHitRow.hidden = els.taskMode.value !== 'cueDotTouch';
   els.releaseRow.hidden = els.taskMode.value !== 'touchAnywhere';
   els.maxHoldBox.hidden = !quickReleaseChosen();
+  els.minHoldBox.hidden = !releaseChosen();
   els.itiOpacityRow.hidden = !isTouchCueMode(els.taskMode.value);
   els.preTouchOpacityBox.hidden = !isTouchCueMode(els.taskMode.value);
   readMaxHold();
@@ -575,7 +593,7 @@ async function startSession(rewardMode) {
   const sizeCheck = readSizes();
   if (!sizeCheck.ok) { els.startMsg.textContent = sizeCheck.message; return; }
   const holdCheck = readMaxHold();
-  if (quickReleaseChosen() && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
+  if (releaseChosen() && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
   saveMaxHold();
   const opacityCheck = readItiOpacity();
   if (isTouchCueMode(els.taskMode.value) && !opacityCheck.ok) { els.startMsg.textContent = opacityCheck.message; return; }
@@ -610,6 +628,7 @@ async function startSession(rewardMode) {
     cueBigDiameterPx: sizeCheck.sizes.cueBig,     // the dot while juice flows
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
     maxHoldMs: quickReleaseChosen() ? holdCheck.ms : null, // quick release: release window
+    minHoldMs: releaseChosen() ? holdCheck.minMs : null,   // quick/any release: minimum hold
     cueItiOpacityPct: opacityCheck.pct,           // touch-cue tasks: dot opacity during the interval
     cuePreTouchOpacityPct: isTouchCueMode(els.taskMode.value) ? opacityCheck.prePct : null, // touch-cue tasks: before a touch
     rewardMode,                         // 'juice' or 'practice'
@@ -700,10 +719,11 @@ function setArenaColor(color) { els.arena.style.background = color; }
 // Quick/any-release touch-anywhere task: the finger being timed (null if none).
 let heldTouch = null;
 
-// Quick/any-release: when the timed finger lifts, reward it (quick release:
-// only if the hold was short enough, otherwise save a 'holdTooLong' trial).
-// A cancelled touch (e.g. the system took over the gesture) gives nothing:
-// too long for quick release, a 'touchCancelled' trial for any release.
+// Quick/any-release: when the timed finger lifts, reward it, unless it was
+// held less than the minimum ('holdTooShort') or, for quick release, longer
+// than the window ('holdTooLong'). A cancelled touch (e.g. the system took
+// over the gesture) gives nothing: too long for quick release, a
+// 'touchCancelled' trial otherwise.
 function onTouchRelease(e) {
   if (!heldTouch || e.pointerId !== heldTouch.pointerId) return;
   const h = heldTouch;
@@ -711,32 +731,40 @@ function onTouchRelease(e) {
   if (!needsRelease() || state !== 'cue') return;
   if (cueTrial) { cueTrial.touchesDuringCue++; return; } // a hand reward started meanwhile: don't judge it
   const holdMs = e.timeStamp - h.timeStamp;
-  if (e.type === 'pointerup' && (!isQuickRelease() || holdMs <= session.maxHoldMs)) {
-    touchReward(h, h.distPx, { holdMs, releasePerfMs: e.timeStamp });
-  } else {
-    saveUnrewardedHold(h, e, holdMs);
-  }
+  const quick = isQuickRelease();
+  const outcome = e.type === 'pointercancel' ? (quick ? 'holdTooLong' : 'touchCancelled')
+    : holdMs < (session.minHoldMs || 0) ? 'holdTooShort'
+    : quick && holdMs > session.maxHoldMs ? 'holdTooLong'
+    : null;
+  if (!outcome) touchReward(h, h.distPx, { holdMs, releasePerfMs: e.timeStamp });
+  else saveUnrewardedHold(h, e, holdMs, outcome);
   showDotOpacity(); // touch the cue dot: back to the pre-touch opacity unless it grew
 }
 els.arena.addEventListener('pointerup', onTouchRelease);
 els.arena.addEventListener('pointercancel', onTouchRelease);
 
-function saveUnrewardedHold(h, e, holdMs) {
+const UNREWARDED_STATUS = {
+  holdTooLong: 'none (held too long)',
+  holdTooShort: 'none (held too short)',
+  touchCancelled: 'none (touch cancelled by the system)',
+};
+function saveUnrewardedHold(h, e, holdMs, outcome) {
   const quick = isQuickRelease();
-  if (quick) counts.holdTooLong++;
+  if (outcome in counts) counts[outcome]++;
   counts.miss++;
   trialNum++;
   const wall = Date.now(), perf = performance.now();
   saveTrial({
     sessionId: session.sessionId, subject: session.subject, trialNum,
-    taskMode: session.taskMode, outcome: quick ? 'holdTooLong' : 'touchCancelled', rewardMode: session.rewardMode,
-    rewardSource: 'touch', rewardStatus: quick ? 'none (held too long)' : 'none (touch cancelled by the system)',
+    taskMode: session.taskMode, outcome, rewardMode: session.rewardMode,
+    rewardSource: 'touch', rewardStatus: UNREWARDED_STATUS[outcome],
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
     wallMinusPerfMs: wall - perf,
     touchX: h.clientX, touchY: h.clientY, touchPerfMs: h.timeStamp, pointerType: h.pointerType,
     touchDistPx: h.distPx ?? null, hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
     holdMs, releaseMode: session.releaseMode, quickRelease: quick, maxHoldMs: quick ? session.maxHoldMs : null,
+    minHoldMs: session.minHoldMs ?? null,
     itiTouchesBefore: itiTouchCount,
     screenW: window.innerWidth, screenH: window.innerHeight,
     exported: 0,
@@ -1227,6 +1255,7 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     releaseMode: session.taskMode === 'touchAnywhere' ? session.releaseMode : null,
     quickRelease: session.taskMode === 'touchAnywhere' ? session.quickRelease : null,
     maxHoldMs: isQuickRelease() ? session.maxHoldMs : null,
+    minHoldMs: session.taskMode === 'touchAnywhere' ? (session.minHoldMs ?? null) : null,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     missesBefore: session.taskMode === 'cueDotTouch' ? cueMissCount : null, // touches outside the hit radius since the last reward
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
@@ -1587,6 +1616,7 @@ async function refreshAdminStatus() {
         `Trials ${trialNum}: ${c.hit} touch rewards, ${c.miss} misses · ` +
         `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
         (session.quickRelease ? ` · held too long ${c.holdTooLong}` : '') +
+        (session.minHoldMs ? ` · held too short ${c.holdTooShort}` : '') +
         (c.rewardFailures ? ` · <span class="warn">${c.rewardFailures} reward failures</span>` : '') +
         (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
       : '<b>No session running.</b><br>';

@@ -49,8 +49,11 @@
         <option value="quick">Quick release (juice when the finger is lifted in time)</option>
         <option value="any">Any release (juice when the finger is lifted, however long it was held)</option>
       </select>
+      <span id="min-hold-box" hidden>
+        held at least <input id="min-hold" type="number" min="0" max="10000" step="50" inputmode="numeric" aria-label="Minimum hold (milliseconds)"> ms
+      </span>
       <span id="max-hold-box" hidden>
-        within <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric" aria-label="Release within (milliseconds)"> ms
+        and lifted within <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric" aria-label="Release within (milliseconds)"> ms
       </span>
       <span id="release-note" class="hint"></span>
     </div>
