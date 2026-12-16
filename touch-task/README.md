@@ -149,20 +149,19 @@ With `autoRecover: true` in `config.js` (the default), pump problems don't need 
 - **If the pump disconnects,** the screen goes black and the tablet tries to reconnect to the **same pump** every 5 seconds, without opening Chrome's Bluetooth list. Once it's back, the task resumes by itself (events `autoReconnected` and `autoResumed`).
 - **Missed rewards are never replayed,** and the task never runs trials while the pump is disconnected.
 - **Opening the experimenter panel stops the automatic reconnecting,** so you're in control; tap **Resume task** when ready.
-- **Still needs you:** the app going to the background.
+- **The app going to the background ends the session** (see below).
 
 Set `autoRecover: false` to have the task stop and wait for you on any pump problem.
 
 ### When the task stops itself
 
-These are the same safety rules as Block Fit. The task **stops on a black screen** and waits for you if:
+The task **stops on a black screen** and waits for you if the pump disconnects during a juice session.
 
-- the pump disconnects during a juice session
-- the app goes to the background
+**Locking the screen ends the session.** If the screen turns off (the power button) or the app goes to the background, the pump stops and the session ends and is saved, with `endReason` on the session record and a `sessionEnd` event saying why. When you unlock the tablet, the start screen is showing, ready for the next session.
 
 A touch reward that can't be given (the amount is empty or outside 0.15–90 mL, the pump is still busy, or it stops early) doesn't stop the task: it's skipped, logged as a `manualRewardSkipped` or `manualReward` event with the reason, and shown in the pump box.
 
-A dim line at the bottom of the screen says why. The panel does **not** open by itself, so the monkey can't press its buttons. Open it with the corner taps, fix the problem (for example, reconnect the pump), and tap **Resume task**. A juice session won't resume until the pump is connected. **A missed reward is never replayed.**
+For a pump disconnect, a dim line at the bottom of the screen says why. The panel does **not** open by itself, so the monkey can't press its buttons. Open it with the corner taps, fix the problem (for example, reconnect the pump), and tap **Resume task**. A juice session won't resume until the pump is connected. **A missed reward is never replayed.**
 
 This means that in the cage room, if the pump connection drops, the task stays stopped until someone comes back. It never keeps running trials without juice. The Arduino also stops the motor by itself if it loses contact with the tablet.
 

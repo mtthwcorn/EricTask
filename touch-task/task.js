@@ -336,15 +336,13 @@ function logEvent(type, detail) {
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
 
-// If the app goes to the background (home button, notification, screen off),
-// stop the pump and pause, like Block Fit. The experimenter resumes from the
-// panel. With screen pinning on, this should not happen during a session.
+// If the app goes to the background (screen locked with the power button,
+// Home, a notification), stop the pump and END the session, saving it. When
+// the screen comes back, the start screen is showing, ready for a new one.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
-    if (session && state !== 'paused') haltTask('The app went to the background.');
+    if (session) endSession('the screen turned off or the app went to the background');
     else stopPumpQuietly();
-  } else if (session) {
-    requestWakeLock();
   }
 });
 
@@ -626,13 +624,16 @@ async function startSession(rewardMode) {
   startCueWaiting();
 }
 
-async function endSession() {
+// reason: why the task ended it by itself (omitted when the experimenter did).
+async function endSession(reason) {
   if (!session) return;
   pauseTask();
+  stopAutoRecovery();
   session.endWallMs = Date.now();
   session.endPerfMs = performance.now();
   session.endIso = new Date(session.endWallMs).toISOString();
-  logEvent('sessionEnd');
+  if (reason) session.endReason = reason;
+  logEvent('sessionEnd', reason);
   await saveSession();
   session = null;
 
@@ -644,7 +645,8 @@ async function endSession() {
   els.cornerTL.hidden = true;
   els.cornerTR.hidden = true;
   els.startScreen.hidden = false;
-  els.startMsg.textContent = 'Session ended and saved.';
+  els.haltMsg.hidden = true;
+  els.startMsg.textContent = reason ? `Session ended and saved: ${reason}.` : 'Session ended and saved.';
   refreshStartStatus();
   applyUpdateIfIdle();
 }
