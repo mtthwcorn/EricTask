@@ -30,9 +30,23 @@
     <label for="task-mode">Task</label>
     <select id="task-mode">
       <option value="touchAnywhere">Touch anywhere (dot grows, juice on a touch or the button)</option>
+      <option value="lateralTouch">Lateralized touch (dot on one half; juice only for touching that half)</option>
       <option value="buttonCue">Button cue (dot grows when juice is given by hand)</option>
       <option value="cueDotTouch">Touch the cue dot (touch the dot and let go for juice, or the button)</option>
     </select>
+    <div id="side-row" hidden>
+      <label for="side-type">Side of the dot</label>
+      <select id="side-type">
+        <option value="left">Left (every trial)</option>
+        <option value="right">Right (every trial)</option>
+        <option value="blocked">Blocked (left for a block, then right, and so on)</option>
+        <option value="random">Random (each trial)</option>
+      </select>
+      <span id="block-trials-box" hidden>
+        block of <input id="block-trials" type="number" min="1" max="1000" step="1" inputmode="numeric" aria-label="Trials per block"> rewarded trials
+      </span>
+      <span id="side-note" class="hint"></span>
+    </div>
     <label for="iti-min">Inter-trial interval (seconds)</label>
     <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
     <input id="iti-max" type="number" min="0" max="60" step="0.1" inputmode="decimal">

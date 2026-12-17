@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.13.1',
+  appVersion: '0.14.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -66,6 +66,11 @@ const CONFIG = {
   // finger has stayed off this many ms; a touch sooner continues the same
   // hold (0 = off; default only; set on the start screen).
   releaseSettleMs: 0,
+  // Lateralized touch task (defaults only; set on the start screen): which
+  // half the dot is on ('left', 'right', 'blocked' or 'random'), and for
+  // 'blocked', how many rewarded trials each block lasts before switching sides.
+  lateralSideType: 'blocked',
+  lateralBlockTrials: 10,
   // (The two invisible 100 px corner zones for the experimenter panel stay
   // active, so touches in the very top-left/top-right corners do not count.)
 

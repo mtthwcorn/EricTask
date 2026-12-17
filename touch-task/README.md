@@ -1,8 +1,9 @@
 # NHP Touch Task: setup and use guide
 
-This is a touch task that runs fully offline on an Android tablet. A small dot sits in the middle of a black screen and grows big while juice flows. It has three tasks:
+This is a touch task that runs fully offline on an Android tablet. A small dot sits on a black screen and grows big while juice flows. It has four tasks:
 
 - **Touch anywhere**: any touch gives juice. Choose whether the finger must be lifted quickly (**quick release**), lifted at any time (**any release**), or not at all.
+- **Lateralized touch**: like touch anywhere, but the dot is on the left or right half and only a touch on that half gives juice (left, right, blocked or random sides).
 - **Button cue**: juice is given by hand only, and the dot shows it.
 - **Touch the cue dot**: touching the dot and letting go gives juice.
 
@@ -80,10 +81,16 @@ The repository's `vercel.json` makes every deployment do four things, in order:
      - **Stay lifted** (quick and any release): the **stay lifted … ms** box. A lift only counts once the finger has stayed off the screen this long. If a touch comes sooner, the tablet treats it as the screen briefly losing the paw, and the same hold goes on, timed from the first touch. This catches flickers at any point in a hold, including after a long one, which the minimum hold can't. The juice comes this much after the real lift, so keep it short (try 100). 0 turns it off (the default). Each touch trial records how many brief lifts were merged into its hold as `reTouches`; sessions and trials save the setting as `releaseSettleMs`.
 
      Sessions and trials save the choice as `releaseMode` (`none`, `quick` or `any`) and as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`; quick and any release also save `minHoldMs`.
+   - **Lateralized touch (dot on one half; juice only for touching that half)**: exactly like Touch anywhere (the same **Release** options, minimum hold, stay lifted, dot opacities and interval), but the dot sits in the middle of the **left** or **right** half of the screen, and only a touch on **that half** pays. A touch on the other half gives nothing, the dot doesn't change, and it's counted as a wrong-side touch (the panel shows the count; each reward records how many came before it as `wrongSideBefore`). Choose the **Side of the dot**:
+     - **Left** or **Right**: that side every trial.
+     - **Blocked**: the first block is on the left; after the number of **rewarded** trials in the *block of …* box (default 10), the dot moves to the right for the next block, then back, and so on. Unrewarded holds (too short, too long) don't count toward the block.
+     - **Random**: each trial's side is drawn 50/50, independently of the last.
+
+     The next trial's side is chosen at each touch reward, and the dot moves there when the inter-trial interval ends (during the interval it stays faded where it was). The left half is everything left of the screen's midline. The tablet remembers the choice; sessions save it as `sideType` and `blockTrials`, and every trial records `dotSide` (`left` or `right`) and `dotCenterX`. The panel shows which side the dot is on and, for blocked, how far into the block it is.
    - **Button cue (dot grows when juice is given by hand)**: whenever you give juice by hand, the dot grows big while the juice flows, then shrinks back. That includes the physical button wired to the Arduino, the volume buttons, and **Give one reward now** in the panel. Touches give no juice; they're only counted. Use **Start with juice** so the tablet is connected to the pump: it can only see physical-button presses while connected. The inter-trial interval isn't used.
    - **Touch the cue dot (touch the dot and let go for juice, or the button)**: the dot waits **faded** (the *before touch* opacity, below). A touch **on the dot** brings it to full opacity, and when that finger is **lifted** (however long it was held) the juice starts and the dot grows. Only touches within the **hit radius** count: in pixels from the dot's center, set on the start screen (default 80; the waiting dot is 80 across, so 80 reaches 40 px beyond its edge). The note under the box says how far beyond the dot's edge touches count. Touches farther away are counted as misses and give nothing. Each touch reward records how far from the center the touch was (`touchDistPx`), the hit radius (`hitRadiusPx`), how many misses came before it (`missesBefore`), how long the finger was down (`holdMs`) and when it was lifted (`releasePerfMs`). A touch on the dot that the system cancels gives nothing, and the dot fades again; it's saved with `outcome` = `touchCancelled`. Only one finger is timed at a time. The session saves the hit radius as `cueHitRadiusPx`. (Before v0.12.3, this task gave juice as soon as the dot was touched.)
 
-   In all three tasks:
+   In all four tasks:
    - The dot stays big for at least 0.6 s, even for a short dose. Set both sizes on the start screen under **Dot size (pixels across)**: *waiting* (default 80) and *while juice flows* (default 600).
    - Hand rewards (the physical button, the volume buttons and the panel button) work at any time and grow the dot. They're saved with `outcome` = `manualJuice`; touch rewards with `outcome` = `touchJuice` and the touch position (`touchX`, `touchY`). In a practice session, touches make the dot grow without juice.
    - **Inter-trial interval** (touch tasks): after each reward, touches are counted but don't give juice for the interval set on the start screen (default 1 s), and touches while the dot is big don't give juice either. Type the same number twice for a fixed interval (for example 1 to 1), or two numbers for a random interval between them (for example 1 to 3). Each task remembers its own value, and each session saves it as `itiMs`. Each touch trial records the interval that followed it as `itiAfterMs`. Keep it at least about 1 s: back-to-back rewards make Bluetooth reward failures more likely.
@@ -93,7 +100,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 
    The choice is remembered for next time and saved with each session. Dot sizes are remembered too; the note under them shows the screen's size in pixels for reference. Each session saves the sizes it used (`cueSmallDiameterPx`, `cueBigDiameterPx`).
 
-   **Dot color** is set on the start screen too, with a color picker and quick buttons for cyan, white, green, yellow and red. It starts as green, and the three tasks share it. The color is remembered on the tablet, and each session saves the color it used (`dotColor`).
+   **Dot color** is set on the start screen too, with a color picker and quick buttons for cyan, white, green, yellow and red. It starts as green, and all the tasks share it. The color is remembered on the tablet, and each session saves the color it used (`dotColor`).
 
    *Before v0.12 there were two more tasks, a green-screen "Touch anywhere" and "Touch the dot". They were removed. "Touch or button cue" and "Quick-release cue" became the new Touch anywhere, without and with quick release. A tablet that had one of them selected opens on the new task with the matching Release choice and its old interval.*
 2. Tap **Connect pump**. Enter **mL per hit**; the screen shows the matching pump run time at 90 mL/min.
@@ -194,6 +201,7 @@ This means that in the cage room, if the pump connection drops, the task stays s
 | `taskState` | `cue` (running) or `paused` |
 | `dotBig` | 1 if the dot was big (a reward under way) |
 | `timedHold` | 1 if a hold was being timed for quick or any release (the touch that started it is recorded just before timing begins, so its `down` shows 0) |
+| `dotSide` | Lateralized touch: the half the dot was on (`left` or `right`; empty in the other tasks and before v0.14.0) |
 
 A busy session can produce a lot of rows (roughly 60 to 120 a second while a paw is on the screen). The panel shows how many touch samples are stored. Export and clear regularly. Samples are saved about once a second, so a crash loses at most the last second of the trace.
 
@@ -238,9 +246,10 @@ Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice
 | Field | Meaning |
 |---|---|
 | `trialNum`, `sessionId`, `subject` | Trial number within the session, the session ID, and the subject name |
-| `taskMode` | `touchAnywhere`, `buttonCue` or `cueDotTouch` (older data: `buttonCueTouch`, `releaseCue`, `anywhere`, `dot`) |
-| `releaseMode` | Touch anywhere: `none`, `quick` or `any` (empty in the other tasks; missing before v0.12.2) |
-| `quickRelease` | Touch anywhere: `true` for quick release, `false` otherwise (empty in the other tasks) |
+| `taskMode` | `touchAnywhere`, `lateralTouch`, `buttonCue` or `cueDotTouch` (older data: `buttonCueTouch`, `releaseCue`, `anywhere`, `dot`) |
+| `releaseMode` | Touch anywhere and Lateralized touch: `none`, `quick` or `any` (empty in the other tasks; missing before v0.12.2) |
+| `quickRelease` | Touch anywhere and Lateralized touch: `true` for quick release, `false` otherwise (empty in the other tasks) |
+| `sideType`, `blockTrials`, `dotSide`, `dotCenterX`, `wrongSideBefore` | Lateralized touch: the side setting (`left`, `right`, `blocked` or `random`), the block length (blocked only), the half the dot was on for this trial, the dot's center in CSS pixels from the left, and touches on the other half since the last reward (empty in the other tasks) |
 | `outcome` | `touchJuice`, `manualJuice`, `holdTooLong`, `holdTooShort` or `touchCancelled` |
 | `trialStartWallMs`, `trialStartPerfMs`, `wallMinusPerfMs` | The per-trial clock pair, and their difference |
 | `rewardSource` | `touch`, `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |

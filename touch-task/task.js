@@ -5,8 +5,9 @@
 //
 //   Start screen  --(experimenter picks a task and taps Start)-->  trials repeat.
 //
-//   All three tasks show a small dot in the middle of a black screen. It
-//   grows big while juice flows, then shrinks back.
+//   All four tasks show a small dot on a black screen (in the middle, or in
+//   the middle of one half for the lateralized task). It grows big while
+//   juice flows, then shrinks back.
 //
 //   TOUCH-ANYWHERE task: a touch anywhere gives juice (mL per hit) and grows
 //     the dot. Its RELEASE option on the start screen:
@@ -28,6 +29,15 @@
 //     inter-trial interval set on the start screen (the dot is faded then).
 //     Touch rewards are saved with outcome 'touchJuice'.
 //
+//   LATERALIZED TOUCH task: exactly like touch anywhere (release options,
+//     minimum hold, stay lifted, opacities), but the dot is in the middle of
+//     the LEFT or RIGHT half, and only a touch on that half pays. Touches on
+//     the other half give nothing and are counted ('wrongSideBefore'). The
+//     side setting: left or right every trial; blocked (left for N rewarded
+//     trials, then right for N, ...); or random (50/50 each trial). The next
+//     trial's side is chosen at each touch reward; the dot moves there when
+//     the inter-trial interval ends.
+//
 //   BUTTON-CUE task (classical pairing, experimenter-driven): juice only by
 //     hand. Touches give no juice; they are counted.
 //
@@ -37,7 +47,7 @@
 //     juice is given and the dot grows. Touches farther away are counted as
 //     misses. A touch the system cancels gives nothing ('touchCancelled').
 //
-//   In all three, juice given by hand (the Arduino's physical button, the
+//   In all four, juice given by hand (the Arduino's physical button, the
 //   volume keys, or the panel's "Give one reward now") also grows the dot,
 //   and is saved as a trial with outcome 'manualJuice'.
 //
@@ -130,6 +140,11 @@ const els = {
   releaseSettle: $('release-settle'),
   releaseSettleBox: $('release-settle-box'),
   releaseNote: $('release-note'),
+  sideRow: $('side-row'),
+  sideType: $('side-type'),
+  blockTrialsBox: $('block-trials-box'),
+  blockTrials: $('block-trials'),
+  sideNote: $('side-note'),
   itiOpacityRow: $('iti-opacity-row'),
   itiOpacity: $('iti-opacity'),
   preTouchOpacity: $('pre-touch-opacity'),
@@ -208,9 +223,12 @@ const REWARD_ML_KEY = 'nhp-touch-task-reward-ml';
 const TASK_MODE_KEY = 'nhp-touch-task-mode';
 const itiKey = (mode) => `nhp-touch-task-iti-${mode}`; // remembered per task
 const SIZES_KEY = 'nhp-touch-task-dot-sizes';            // dot sizes, remembered
-// The three tasks (see "Which task" below), and their names for the panel.
-const TASK_MODES = ['touchAnywhere', 'buttonCue', 'cueDotTouch'];
-const TASK_NAMES = { touchAnywhere: 'touch anywhere', buttonCue: 'button cue', cueDotTouch: 'touch the cue dot' };
+// The four tasks (see "Which task" below), and their names for the panel.
+const TASK_MODES = ['touchAnywhere', 'lateralTouch', 'buttonCue', 'cueDotTouch'];
+const TASK_NAMES = { touchAnywhere: 'touch anywhere', lateralTouch: 'lateralized touch', buttonCue: 'button cue', cueDotTouch: 'touch the cue dot' };
+const SIDE_TYPE_KEY = 'nhp-touch-task-side-type';         // lateralized task: 'left', 'right', 'blocked' or 'random', remembered
+const SIDE_TYPES = ['left', 'right', 'blocked', 'random'];
+const BLOCK_TRIALS_KEY = 'nhp-touch-task-block-trials';   // lateralized task, blocked: rewarded trials per block, remembered
 const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task: 'none', 'quick' or 'any', remembered
 const RELEASE_MODES = ['none', 'quick', 'any'];
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
@@ -262,7 +280,7 @@ let deviceSpeedPct = null; // the speed the Arduino last reported
 let fillPulse = null;      // a fill/empty run in progress (a Promise), or null
 
 function newCounts() {
-  return { hit: 0, miss: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, holdTooShort: 0, saveErrors: 0 };
+  return { hit: 0, miss: 0, wrongSide: 0, rewardsDelivered: 0, rewardFailures: 0, manualRewards: 0, physicalRewards: 0, holdTooLong: 0, holdTooShort: 0, saveErrors: 0 };
 }
 
 // "20261110T140322" style compact time for IDs
@@ -319,6 +337,9 @@ function logEvent(type, detail) {
     const c = e.target.dataset && e.target.dataset.color;
     if (c) setDotColor(c);
   });
+  loadSideFields();
+  els.sideType.addEventListener('change', saveSideFields);
+  els.blockTrials.addEventListener('input', saveSideFields);
   loadMaxHold();
   for (const el of [els.maxHold, els.minHold, els.releaseSettle]) el.addEventListener('input', saveMaxHold);
   loadItiOpacity();
@@ -383,9 +404,11 @@ els.startPracticeBtn.addEventListener('click', () => startSession('practice'));
 // fixed interval). The values are remembered on the tablet for each task.
 
 // ---------- Which task ----------
-// All three tasks show the dot in the middle, which grows while juice flows:
+// All four tasks show the dot, which grows while juice flows:
 //   'touchAnywhere' — a touch anywhere gives juice; with the quick-release
 //                     option, only if the finger is lifted in time
+//   'lateralTouch'  — the same, but the dot is on one half and only a touch
+//                     on that half gives juice
 //   'buttonCue'     — juice only by hand; touches are just counted
 //   'cueDotTouch'   — a touch on the dot gives juice
 // Hand rewards (physical button, volume keys, panel) work in all of them.
@@ -393,17 +416,20 @@ els.startPracticeBtn.addEventListener('click', () => startSession('practice'));
 // (TASK_MODES and TASK_NAMES are with the other settings near the top.)
 
 // The tasks where a touch can give juice.
-function isTouchCueMode(mode) { return mode === 'touchAnywhere' || mode === 'cueDotTouch'; }
+function isTouchCueMode(mode) { return isAnywhereMode(mode) || mode === 'cueDotTouch'; }
+// Touch anywhere and the lateralized task share everything (release options,
+// minimum hold, stay lifted, opacity); the lateralized one adds the side.
+function isAnywhereMode(mode) { return mode === 'touchAnywhere' || mode === 'lateralTouch'; }
 // Start screen: is the touch-anywhere task's quick-release option chosen?
-function quickReleaseChosen() { return els.taskMode.value === 'touchAnywhere' && els.releaseMode.value === 'quick'; }
+function quickReleaseChosen() { return isAnywhereMode(els.taskMode.value) && els.releaseMode.value === 'quick'; }
 // During a session: does a touch pay only on a quick release?
-function isQuickRelease() { return !!session && session.taskMode === 'touchAnywhere' && session.quickRelease; }
+function isQuickRelease() { return !!session && isAnywhereMode(session.taskMode) && session.quickRelease; }
 // During a session: does a touch pay only when the finger is lifted? (Touch
 // anywhere with quick or any release; touch the cue dot always, any release.)
 function needsRelease() {
   if (!session) return false;
   if (session.taskMode === 'cueDotTouch') return true;
-  return session.taskMode === 'touchAnywhere' && (session.releaseMode === 'quick' || session.releaseMode === 'any');
+  return isAnywhereMode(session.taskMode) && (session.releaseMode === 'quick' || session.releaseMode === 'any');
 }
 
 // Restore the remembered task. v0.12 merged 'buttonCueTouch' and
@@ -425,7 +451,7 @@ function loadTaskChoice() {
 
 // ---------- Release (touch-anywhere task) ----------
 // Start screen: is quick or any release chosen (juice when the finger is lifted)?
-function releaseChosen() { return els.taskMode.value === 'touchAnywhere' && els.releaseMode.value !== 'none'; }
+function releaseChosen() { return isAnywhereMode(els.taskMode.value) && els.releaseMode.value !== 'none'; }
 function loadMaxHold() {
   els.maxHold.value = loadSetting(MAX_HOLD_KEY) ?? CONFIG.maxHoldMs;
   els.minHold.value = loadSetting(MIN_HOLD_KEY) ?? CONFIG.minHoldMs;
@@ -462,6 +488,69 @@ function readMaxHold() {
   return { ok, maxOk, minOk, settleOk, ms: maxOk ? Math.round(v) : CONFIG.maxHoldMs, minMs: minOk ? Math.round(min) : CONFIG.minHoldMs,
     settleMs: settleOk ? Math.round(settle) : CONFIG.releaseSettleMs, message };
 }
+
+// ---------- Side of the dot (lateralized touch task) ----------
+// 'left' / 'right': the dot is in the middle of that half every trial.
+// 'blocked': the first block is on the left; after the set number of
+//   REWARDED trials the dot moves to the right for the next block, and so on.
+// 'random': each trial's side is drawn 50/50, independently.
+// A trial ends with a touch reward; the next trial's side is chosen then, and
+// the dot moves there when the inter-trial interval ends. Touches on the other
+// half give nothing (counted as wrong-side touches, 'wrongSideBefore').
+function loadSideFields() {
+  const type = loadSetting(SIDE_TYPE_KEY);
+  els.sideType.value = SIDE_TYPES.includes(type) ? type : CONFIG.lateralSideType;
+  els.blockTrials.value = loadSetting(BLOCK_TRIALS_KEY) ?? CONFIG.lateralBlockTrials;
+  readSideFields();
+}
+function saveSideFields() {
+  const r = readSideFields();
+  saveSetting(SIDE_TYPE_KEY, els.sideType.value);
+  if (r.blockOk) saveSetting(BLOCK_TRIALS_KEY, String(r.blockTrials));
+}
+// Returns { ok, type, blockTrials, blockOk, message }.
+function readSideFields() {
+  const type = els.sideType.value;
+  const n = fieldNumber(els.blockTrials);
+  const blockOk = Number.isInteger(n) && n >= 1 && n <= 1000;
+  const ok = type !== 'blocked' || blockOk;
+  els.blockTrialsBox.hidden = type !== 'blocked';
+  const message = type === 'left' ? 'The dot is on the left half every trial; only touches on the left half pay.'
+    : type === 'right' ? 'The dot is on the right half every trial; only touches on the right half pay.'
+    : type === 'random' ? 'Each trial the dot is on the left or right half at random (50/50); only touches on that half pay.'
+    : !blockOk ? 'Block: enter a whole number of trials from 1 to 1000.'
+    : `Left for ${n} rewarded trial${n === 1 ? '' : 's'}, then right for ${n}, and so on; only touches on the dot's half pay.`;
+  els.sideNote.textContent = message;
+  return { ok, type, blockOk, blockTrials: blockOk ? n : CONFIG.lateralBlockTrials, message };
+}
+
+// During a lateralized session: which half the dot is on, and the block count.
+let dotSide = null;        // 'left' | 'right' (null in the other tasks)
+let blockRewards = 0;      // blocked: rewarded trials so far in this block
+let nextDotSide = null;    // side chosen for the next trial, applied when the interval ends
+function firstDotSide() {
+  blockRewards = 0;
+  nextDotSide = null;
+  if (session.sideType === 'right') return 'right';
+  if (session.sideType === 'random') return Math.random() < 0.5 ? 'left' : 'right';
+  return 'left'; // 'left', and 'blocked' starts on the left
+}
+// After a touch reward: pick the side of the next trial.
+function chooseNextSide() {
+  if (session.sideType === 'random') return Math.random() < 0.5 ? 'left' : 'right';
+  if (session.sideType === 'blocked') {
+    blockRewards++;
+    if (blockRewards >= session.blockTrials) { blockRewards = 0; return dotSide === 'left' ? 'right' : 'left'; }
+  }
+  return dotSide;
+}
+// The dot's center (CSS px from the left): the middle of the screen, or of its half.
+function dotCenterX() {
+  const w = window.innerWidth;
+  return dotSide === 'left' ? w / 4 : dotSide === 'right' ? 3 * w / 4 : w / 2;
+}
+// Lateralized task: is this touch on the dot's half? (The left half is x < width / 2.)
+function onDotSide(e) { return (e.clientX < window.innerWidth / 2) === (dotSide === 'left'); }
 
 // ---------- Dot opacity: before a touch and during the interval ----------
 // (Touch tasks: touch anywhere and touch the cue dot.)
@@ -539,7 +628,8 @@ function loadSizeFields() {
 
 function showSizeFields() {
   els.cueHitRow.hidden = els.taskMode.value !== 'cueDotTouch';
-  els.releaseRow.hidden = els.taskMode.value !== 'touchAnywhere';
+  els.releaseRow.hidden = !isAnywhereMode(els.taskMode.value);
+  els.sideRow.hidden = els.taskMode.value !== 'lateralTouch';
   els.maxHoldBox.hidden = !quickReleaseChosen();
   els.minHoldBox.hidden = els.releaseSettleBox.hidden = !releaseChosen();
   els.itiOpacityRow.hidden = !isTouchCueMode(els.taskMode.value);
@@ -555,7 +645,7 @@ function saveSizeFields() {
 }
 
 // ---------- Dot color (set on the start screen) ----------
-// One color for all three tasks, remembered on the tablet (stored as
+// One color for all the tasks, remembered on the tablet (stored as
 // { cue: color }, as before) and saved with each session.
 
 function loadColorFields() {
@@ -608,6 +698,10 @@ async function startSession(rewardMode) {
   const holdCheck = readMaxHold();
   if (releaseChosen() && !holdCheck.ok) { els.startMsg.textContent = holdCheck.message; return; }
   saveMaxHold();
+  const sideCheck = readSideFields();
+  const lateral = els.taskMode.value === 'lateralTouch';
+  if (lateral && !sideCheck.ok) { els.startMsg.textContent = sideCheck.message; return; }
+  if (lateral) saveSideFields();
   const opacityCheck = readItiOpacity();
   if (isTouchCueMode(els.taskMode.value) && !opacityCheck.ok) { els.startMsg.textContent = opacityCheck.message; return; }
   saveItiOpacity();
@@ -632,8 +726,10 @@ async function startSession(rewardMode) {
     sessionId: `${subject}_${compactIso(wall)}`,
     subject,
     appVersion: CONFIG.appVersion,
-    taskMode: els.taskMode.value,       // 'touchAnywhere', 'buttonCue' or 'cueDotTouch'
-    releaseMode: els.taskMode.value === 'touchAnywhere' ? els.releaseMode.value : null, // 'none', 'quick' or 'any'
+    taskMode: els.taskMode.value,       // 'touchAnywhere', 'lateralTouch', 'buttonCue' or 'cueDotTouch'
+    sideType: lateral ? sideCheck.type : null,             // lateralized task: 'left', 'right', 'blocked' or 'random'
+    blockTrials: lateral && sideCheck.type === 'blocked' ? sideCheck.blockTrials : null, // blocked: rewarded trials per block
+    releaseMode: isAnywhereMode(els.taskMode.value) ? els.releaseMode.value : null, // 'none', 'quick' or 'any'
     quickRelease: quickReleaseChosen(), // touch-anywhere task: juice only on a quick release
     itiMs: iti.ms,                      // inter-trial interval used [min, max] ms
     cueSmallDiameterPx: sizeCheck.sizes.cueSmall, // the dot while waiting
@@ -672,6 +768,8 @@ async function startSession(rewardMode) {
   trialNum = 0;
   counts = newCounts();
   itiTouchCount = 0;
+  wrongSideCount = 0;
+  dotSide = lateral ? firstDotSide() : null;
 
   await saveSession();
   logEvent('sessionStart', `${session.taskMode}, ${rewardMode}`);
@@ -699,6 +797,7 @@ async function endSession(reason) {
   await saveSession();
   flushTouches();
   session = null;
+  dotSide = nextDotSide = null;
 
   disarmBackTrap();
   releaseWakeLock();
@@ -748,7 +847,7 @@ function onTouchRelease(e) {
   if (!heldTouch || heldTouch.lift || e.pointerId !== heldTouch.pointerId) return;
   // Stay-lifted time: wait before judging; a touch meanwhile continues the hold.
   const settle = session?.releaseSettleMs || 0;
-  if (e.type === 'pointerup' && settle > 0 && session.taskMode === 'touchAnywhere') {
+  if (e.type === 'pointerup' && settle > 0 && isAnywhereMode(session.taskMode)) {
     const h = heldTouch;
     h.lift = { type: e.type, timeStamp: e.timeStamp };
     h.settleTimer = setTimeout(() => { if (heldTouch === h) judgeRelease(h.lift); }, settle);
@@ -806,6 +905,7 @@ function saveUnrewardedHold(h, e, holdMs, outcome) {
     releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
     holdMs, reTouches: h.reTouches, releaseSettleMs: session.releaseSettleMs ?? null, releaseMode: session.releaseMode, quickRelease: quick, maxHoldMs: quick ? session.maxHoldMs : null,
     minHoldMs: session.minHoldMs ?? null,
+    ...lateralFields(),
     itiTouchesBefore: itiTouchCount,
     screenW: window.innerWidth, screenH: window.innerHeight,
     exported: 0,
@@ -842,6 +942,7 @@ function recordTouch(e) {
       perfMs: r1(p.timeStamp), wallMs: Math.round(p.timeStamp + wallMinusPerf),
       width: r1(p.width), height: r1(p.height), pressure: Math.round(p.pressure * 1000) / 1000, // contact size (px) and pressure (0-1)
       taskState: state, dotBig: cueTrial ? 1 : 0, timedHold: heldTouch ? 1 : 0,
+      dotSide: dotSide,                  // lateralized task: the half the dot is on (null otherwise)
       exported: 0,
     });
   }
@@ -872,8 +973,11 @@ els.arena.addEventListener('pointerdown', (e) => {
       if (d <= session.cueHitRadiusPx) { holdTouch(e, d); showDotOpacity(); }
       else { cueMissCount++; counts.miss++; }
     }
+    else if (session.taskMode === 'lateralTouch' && performance.now() >= touchLockedUntil && !heldTouch && !onDotSide(e)) {
+      wrongSideCount++; counts.wrongSide++; counts.miss++; // the other half: nothing
+    }
     else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) { holdTouch(e); startHoldRamp(); }
-    else if (session.taskMode === 'touchAnywhere' && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e);
+    else if (isAnywhereMode(session.taskMode) && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e);
     else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
   }
 });
@@ -1268,6 +1372,18 @@ function releaseWakeLock() {
 let cueTrial = null;      // the reward currently shown by the big dot, or null
 let touchLockedUntil = 0; // touch-cue tasks: touches don't pay before this (perf time)
 let cueMissCount = 0;     // touch-the-cue-dot task: touches outside the hit radius since the last reward
+let wrongSideCount = 0;   // lateralized task: touches on the other half since the last reward
+// Lateralized task: the side fields of a trial record (null in the other tasks).
+function lateralFields() {
+  const lat = session.taskMode === 'lateralTouch';
+  return {
+    sideType: lat ? session.sideType : null,
+    blockTrials: lat ? session.blockTrials : null,
+    dotSide: lat ? dotSide : null,                      // the half the dot was on
+    dotCenterX: lat ? Math.round(dotCenterX()) : null,  // its center (CSS px from the left)
+    wrongSideBefore: lat ? wrongSideCount : null,       // touches on the other half since the last reward
+  };
+}
 let cueShrinkTimer = null;
 let cueItiTimer = null;   // touch-cue tasks: ends the faded dot of the inter-trial interval
 
@@ -1289,7 +1405,7 @@ function showDotOpacity() {
 // so it is fully opaque exactly when a lift would pay.
 function startHoldRamp() {
   showDotOpacity(); // full opacity is the end state (and the fallback)
-  const min = session.taskMode === 'touchAnywhere' ? (session.minHoldMs || 0) : 0;
+  const min = isAnywhereMode(session.taskMode) ? (session.minHoldMs || 0) : 0;
   const from = (session.cuePreTouchOpacityPct ?? 100) / 100;
   if (min <= 0 || from >= 1 || !els.dot.animate) return;
   dotRamp = els.dot.animate([{ opacity: from }, { opacity: 1 }], { duration: min, easing: 'linear', fill: 'forwards' });
@@ -1298,12 +1414,21 @@ function startHoldRamp() {
 function showCueIti(ms) {
   clearTimeout(cueItiTimer);
   cueItiTimer = ms > 0 ? setTimeout(endCueIti, ms) : null;
+  if (!cueItiTimer) moveToNextSide();
   showDotOpacity();
 }
 function endCueIti() {
   clearTimeout(cueItiTimer);
   cueItiTimer = null;
+  moveToNextSide();
   showDotOpacity();
+}
+// Lateralized task: the interval is over, so the next trial's dot appears on its side.
+function moveToNextSide() {
+  if (!nextDotSide) return;
+  dotSide = nextDotSide;
+  nextDotSide = null;
+  if (session) els.dot.style.left = `${dotCenterX() - session.cueBigDiameterPx / 2}px`;
 }
 
 function startCueWaiting() {
@@ -1316,7 +1441,7 @@ function startCueWaiting() {
   els.dot.style.transition = 'none';
   els.dot.style.background = session?.dotColor || CONFIG.cueColor;
   els.dot.style.width = els.dot.style.height = `${2 * r}px`;
-  els.dot.style.left = `${window.innerWidth / 2 - r}px`;
+  els.dot.style.left = `${dotCenterX() - r}px`;
   els.dot.style.top = `${window.innerHeight / 2 - r}px`;
   els.dot.style.transform = `scale(${session.cueSmallDiameterPx / session.cueBigDiameterPx})`;
   els.dot.hidden = false;
@@ -1347,14 +1472,15 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     touchDistPx: touch?.touchDistPx ?? null, // touch-the-cue-dot task: distance from the dot's center
     holdMs: touch?.holdMs ?? null,               // quick/any release: how long the finger was down
     reTouches: touch?.reTouches ?? null,         // quick/any release: brief lifts merged into the hold
-    releaseSettleMs: session.taskMode === 'touchAnywhere' ? (session.releaseSettleMs ?? null) : null,
+    releaseSettleMs: isAnywhereMode(session.taskMode) ? (session.releaseSettleMs ?? null) : null,
     releasePerfMs: touch?.releasePerfMs ?? null, // quick/any release: when it was lifted
-    releaseMode: session.taskMode === 'touchAnywhere' ? session.releaseMode : null,
-    quickRelease: session.taskMode === 'touchAnywhere' ? session.quickRelease : null,
+    releaseMode: isAnywhereMode(session.taskMode) ? session.releaseMode : null,
+    quickRelease: isAnywhereMode(session.taskMode) ? session.quickRelease : null,
     maxHoldMs: isQuickRelease() ? session.maxHoldMs : null,
-    minHoldMs: session.taskMode === 'touchAnywhere' ? (session.minHoldMs ?? null) : null,
+    minHoldMs: isAnywhereMode(session.taskMode) ? (session.minHoldMs ?? null) : null,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     missesBefore: session.taskMode === 'cueDotTouch' ? cueMissCount : null, // touches outside the hit radius since the last reward
+    ...lateralFields(),
     trialStartIso: new Date(wall).toISOString(), trialStartWallMs: wall, trialStartPerfMs: perf,
     wallMinusPerfMs: wall - perf,
     rewardStartPerfMs: perf,            // pump start sent (hand rewards) or seen (physical button)
@@ -1372,6 +1498,7 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
   };
   itiTouchCount = 0;
   cueMissCount = 0;
+  wrongSideCount = 0;
   const t = cueTrial;
   endCueIti(); // a hand reward during the interval: the big dot is at full opacity
   setCueBig(true);
@@ -1408,6 +1535,7 @@ function finishCueTrial(note) {
     const itiMs = lo + Math.random() * (hi - lo);
     touchLockedUntil = performance.now() + itiMs;
     t.itiAfterMs = Math.round(itiMs); // touches didn't pay for this long after the trial
+    if (session.taskMode === 'lateralTouch' && t.outcome === 'touchJuice') nextDotSide = chooseNextSide();
     if (state === 'cue') showCueIti(itiMs);
   }
   saveTrial(t);
@@ -1709,11 +1837,13 @@ async function refreshAdminStatus() {
     const s = await storageSummary();
     const c = counts;
     const sessionLine = session
-      ? `<b>Session:</b> ${session.sessionId} (${TASK_NAMES[session.taskMode] || session.taskMode}${session.quickRelease ? ', quick release' : session.releaseMode === 'any' ? ', any release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
+      ? `<b>Session:</b> ${session.sessionId} (${TASK_NAMES[session.taskMode] || session.taskMode}${session.sideType ? ', ' + session.sideType : ''}${session.quickRelease ? ', quick release' : session.releaseMode === 'any' ? ', any release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
         `Trials ${trialNum}: ${c.hit} touch rewards, ${c.miss} misses · ` +
         `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
         (session.quickRelease ? ` · held too long ${c.holdTooLong}` : '') +
         (session.minHoldMs ? ` · held too short ${c.holdTooShort}` : '') +
+        (session.taskMode === 'lateralTouch' ? ` · wrong side ${c.wrongSide} · dot now on the ${dotSide}` +
+          (session.sideType === 'blocked' ? ` (${blockRewards} of ${session.blockTrials} in this block)` : '') : '') +
         (c.rewardFailures ? ` · <span class="warn">${c.rewardFailures} reward failures</span>` : '') +
         (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
       : '<b>No session running.</b><br>';
