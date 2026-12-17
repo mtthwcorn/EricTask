@@ -106,13 +106,13 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 2. Tap **Connect pump**. Enter **mL per hit**; the screen shows the matching pump run time at 90 mL/min.
 3. Tap **Start with juice**. This button stays disabled until the pump is connected and the amount is valid. **Start practice (no juice)** runs the task without juice; the pump is never used.
 4. On each rewarded touch, the tablet sends **one timed command** to the pump. Rewards never queue up: a touch while the pump is still running gives no extra juice.
-5. To open the **experimenter panel**, tap the invisible **top-left, top-right, top-left** corners within 3 seconds. This pauses the task and stops the pump. In the panel you can:
+5. To **end the session**, tap the invisible **top-left, top-right, top-left** corners within 3 seconds. This stops the pump, ends and saves the session (`endReason` = *the experimenter tapped the corners*), and returns to the start screen. (Before v0.14.1 these taps opened the experimenter panel instead.) The **experimenter panel** opens from the start screen's **Experimenter panel (export / clock)** button. In the panel you can:
    - connect or disconnect the pump
    - change **mL per hit**. The new amount applies from the next reward; the reward being delivered keeps its amount.
    - **Give one reward now**, for hand-shaping or priming the line (logged as an event)
    - **Fill/empty pump** (touch tasks only; see below)
    - **Stop pump**
-   - export data, log a clock check, **Resume task**, or **End session**
+   - export data or log a clock check
 
 ### Pump speed (gentler stream)
 
@@ -130,7 +130,7 @@ When **Touch anywhere** or **Touch the cue dot** is selected, the pump box has a
 
 - **One tap runs 6 mL at 100% speed** (a 4 s run). Set the amount and speed in `config.js`: `fillPumpMl` (0.15–90) and `fillPumpSpeedPct` (10–100). The note beside the button shows the current values and run time.
 - **The task's own settings aren't changed.** When the run ends, the Arduino goes back to the **Pump speed (%)** in the box, and rewards keep using **mL per hit**. Tap **Stop pump** to end a run early; the speed is restored then too.
-- **Only between sessions or with the panel open.** The button is disabled while the task is running. While a fill runs, **Start with juice**, **Resume task** and other rewards wait for it to finish.
+- **Only between sessions or with the panel open.** The button is disabled while the task is running. While a fill runs, **Start with juice** and other rewards wait for it to finish.
 - **Logged, but not as a reward:** each run is saved as `pumpFillStart` and `pumpFill` events, with the mL, run time, speed and result.
 
 ### Physical juice button (wired to the Arduino)
@@ -140,7 +140,7 @@ Matt's **Eric Pump v3** firmware adds a push button wired to the Arduino (D2 to 
 - **Pressing it during the task gives juice right away.** The Arduino handles the button itself, using the dose saved on the Arduino, not the task's **mL per hit**. It works whether or not the tablet is connected, even when the task is paused.
 - **No double juice.** A touch while a button dose is running gives no extra juice; the dot already shows the button dose.
 - **Every press is logged** as events (`physicalButtonStart`, `physicalButtonReward`) with timestamps and an estimated volume. The panel shows the count, and the pump box shows the button's saved dose, read from the Arduino when you connect. If it says *not detected*, the Arduino still has older firmware.
-- **Rare case:** if the button is pressed within a few hundredths of a second of the tablet starting its own reward, the Arduino keeps only one of them. The task may then stop with "pump stopped early". Open the panel and tap **Resume task**.
+- **Rare case:** if the button is pressed within a few hundredths of a second of the tablet starting its own reward, the Arduino keeps only one of them. The reward may then be logged as "pump stopped early"; with `autoRecover` on, the task carries on.
 
 ### Manual juice with the volume buttons
 
@@ -160,7 +160,7 @@ With `autoRecover: true` in `config.js` (the default), pump problems don't need 
 - **A reward that fails while the pump stays connected** (for example "the pump stopped early") is recorded on the trial as `failed: …` with a `rewardFailedContinuing` event, and the task carries on after the interval.
 - **If the pump disconnects,** the screen goes black and the tablet tries to reconnect to the **same pump** every 5 seconds, without opening Chrome's Bluetooth list. Once it's back, the task resumes by itself (events `autoReconnected` and `autoResumed`).
 - **Missed rewards are never replayed,** and the task never runs trials while the pump is disconnected.
-- **Opening the experimenter panel stops the automatic reconnecting,** so you're in control; tap **Resume task** when ready.
+- **The corner taps stop the automatic reconnecting** and end the session.
 - **The app going to the background ends the session** (see below).
 
 Set `autoRecover: false` to have the task stop and wait for you on any pump problem.
@@ -173,7 +173,7 @@ The task **stops on a black screen** and waits for you if the pump disconnects d
 
 A touch reward that can't be given (the amount is empty or outside 0.15–90 mL, the pump is still busy, or it stops early) doesn't stop the task: it's skipped, logged as a `manualRewardSkipped` or `manualReward` event with the reason, and shown in the pump box.
 
-For a pump disconnect, a dim line at the bottom of the screen says why. The panel does **not** open by itself, so the monkey can't press its buttons. Open it with the corner taps, fix the problem (for example, reconnect the pump), and tap **Resume task**. A juice session won't resume until the pump is connected. **A missed reward is never replayed.**
+For a pump disconnect, a dim line at the bottom of the screen says why. The panel does **not** open by itself, so the monkey can't press its buttons. End the session with the corner taps, fix the problem on the start screen (for example, reconnect the pump), and start a new session. **A missed reward is never replayed.**
 
 This means that in the cage room, if the pump connection drops, the task stays stopped until someone comes back. It never keeps running trials without juice. The Arduino also stops the motor by itself if it loses contact with the tablet.
 
@@ -203,7 +203,7 @@ This means that in the cage room, if the pump connection drops, the task stays s
 | `timedHold` | 1 if a hold was being timed for quick or any release (the touch that started it is recorded just before timing begins, so its `down` shows 0) |
 | `dotSide` | Lateralized touch: the half the dot was on (`left` or `right`; empty in the other tasks and before v0.14.0) |
 
-A busy session can produce a lot of rows (roughly 60 to 120 a second while a paw is on the screen). The panel shows how many touch samples are stored. Export and clear regularly. Samples are saved about once a second, so a crash loses at most the last second of the trace.
+The trace is recorded only when **Record the touch trace** is ticked on the start screen (on by default, remembered). Untick it if the tablet gets hot or lags: the trials still save each rewarded touch's position (`touchX`, `touchY`). Each session saves the choice as `touchTrace` (`true` or `false`; missing before v0.14.1, when it was always on). A busy session can produce a lot of rows (roughly 60 to 120 a second while a paw is on the screen). The panel shows how many touch samples are stored. Export and clear regularly. Samples are saved about once a second, so a crash loses at most the last second of the trace.
 
 The first time, Chrome may ask *"Allow this site to download multiple files?"*. Tap **Allow**.
 

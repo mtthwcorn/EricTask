@@ -1,6 +1,6 @@
 {
   "name": "nhp-touch-task",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "description": "Offline touch task for NHPs (touch anywhere / button cue / touch the cue dot) with Block Fit's Bluetooth juice rewards. Deployed with Block Fit at /touch-task/.",
   "scripts": {

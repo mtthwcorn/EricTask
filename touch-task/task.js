@@ -51,8 +51,9 @@
 //   volume keys, or the panel's "Give one reward now") also grows the dot,
 //   and is saved as a trial with outcome 'manualJuice'.
 //
-//   Tap the hidden corners (top-left, top-right, top-left) to pause and open
-//   the experimenter panel: pump, export data, check the clock, resume, end.
+//   Tap the hidden corners (top-left, top-right, top-left) to END the session
+//   (saved) and return to the start screen. The experimenter panel (pump,
+//   export data, check the clock) opens from the start screen's button.
 //
 // JUICE (same protocol as the lab's Block Fit game):
 //   The tablet talks to the Arduino pump directly over Bluetooth, using
@@ -145,6 +146,7 @@ const els = {
   blockTrialsBox: $('block-trials-box'),
   blockTrials: $('block-trials'),
   sideNote: $('side-note'),
+  touchTrace: $('touch-trace'),
   itiOpacityRow: $('iti-opacity-row'),
   itiOpacity: $('iti-opacity'),
   preTouchOpacity: $('pre-touch-opacity'),
@@ -228,6 +230,7 @@ const TASK_MODES = ['touchAnywhere', 'lateralTouch', 'buttonCue', 'cueDotTouch']
 const TASK_NAMES = { touchAnywhere: 'touch anywhere', lateralTouch: 'lateralized touch', buttonCue: 'button cue', cueDotTouch: 'touch the cue dot' };
 const SIDE_TYPE_KEY = 'nhp-touch-task-side-type';         // lateralized task: 'left', 'right', 'blocked' or 'random', remembered
 const SIDE_TYPES = ['left', 'right', 'blocked', 'random'];
+const TOUCH_TRACE_KEY = 'nhp-touch-task-touch-trace';     // record the touch trace: '1' or '0', remembered
 const BLOCK_TRIALS_KEY = 'nhp-touch-task-block-trials';   // lateralized task, blocked: rewarded trials per block, remembered
 const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task: 'none', 'quick' or 'any', remembered
 const RELEASE_MODES = ['none', 'quick', 'any'];
@@ -338,6 +341,9 @@ function logEvent(type, detail) {
     if (c) setDotColor(c);
   });
   loadSideFields();
+  const trace = loadSetting(TOUCH_TRACE_KEY);
+  els.touchTrace.checked = trace === null ? CONFIG.recordTouchTrace !== false : trace === '1';
+  els.touchTrace.addEventListener('change', () => saveSetting(TOUCH_TRACE_KEY, els.touchTrace.checked ? '1' : '0'));
   els.sideType.addEventListener('change', saveSideFields);
   els.blockTrials.addEventListener('input', saveSideFields);
   loadMaxHold();
@@ -727,6 +733,7 @@ async function startSession(rewardMode) {
     subject,
     appVersion: CONFIG.appVersion,
     taskMode: els.taskMode.value,       // 'touchAnywhere', 'lateralTouch', 'buttonCue' or 'cueDotTouch'
+    touchTrace: els.touchTrace.checked, // touch trace recorded this session?
     sideType: lateral ? sideCheck.type : null,             // lateralized task: 'left', 'right', 'blocked' or 'random'
     blockTrials: lateral && sideCheck.type === 'blocked' ? sideCheck.blockTrials : null, // blocked: rewarded trials per block
     releaseMode: isAnywhereMode(els.taskMode.value) ? els.releaseMode.value : null, // 'none', 'quick' or 'any'
@@ -920,8 +927,8 @@ function holdTouch(e, distPx) {
 }
 
 // ---------- Touch trace ----------
-// Every touch down, move, up and cancel on the task area during a session is
-// saved to the 'touches' store (exported as <prefix>_touches.csv): position,
+// Unless switched off on the start screen (session.touchTrace), every touch
+// down, move, up and cancel on the task area during a session is saved to the 'touches' store (exported as <prefix>_touches.csv): position,
 // contact size and pressure, and what the task was doing. Moves include the
 // browser's in-between samples (coalesced events). Samples are written in
 // batches about once a second, and when the session ends.
@@ -929,7 +936,7 @@ let touchBuffer = [];
 let touchFlushTimer = null;
 const TOUCH_PHASES = { pointerdown: 'down', pointermove: 'move', pointerup: 'up', pointercancel: 'cancel' };
 function recordTouch(e) {
-  if (!session) return;
+  if (!session || !session.touchTrace) return; // switched off on the start screen
   const samples = (e.type === 'pointermove' && e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
   const wallMinusPerf = Date.now() - performance.now();
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -1555,8 +1562,8 @@ function pauseTask() {
 
 // Halt: the task stopped ITSELF (pump problem, app hidden). It stays on a
 // black screen with a dim note, and does NOT open the panel, so the monkey
-// can't press panel buttons. The experimenter opens the panel with the
-// corner taps, fixes the problem, and taps Resume.
+// can't press panel buttons. The experimenter ends the session with the
+// corner taps, fixes the problem on the start screen, and starts a new one.
 // For a lost pump with CONFIG.autoRecover on, the task instead reconnects
 // and resumes by itself (see AUTOMATIC RECOVERY below).
 function haltTask(reason, pumpLost) {
@@ -1565,7 +1572,7 @@ function haltTask(reason, pumpLost) {
   const recover = pumpLost && CONFIG.autoRecover && rememberedDevice;
   els.haltMsg.textContent = recover
     ? `Paused: ${reason} Reconnecting to the pump automatically…`
-    : `Paused: ${reason} Experimenter: tap corners top-left, top-right, top-left.`;
+    : `Paused: ${reason} Experimenter: tap corners top-left, top-right, top-left to end the session.`;
   els.haltMsg.hidden = false;
   if (recover) startAutoRecovery();
 }
@@ -1626,6 +1633,8 @@ function resumeTask() {
 
 // =============================================================================
 // HIDDEN GESTURE: top-left, top-right, top-left within adminTapWindowMs
+// ends the session and returns to the start screen (before v0.14.1 it opened
+// the experimenter panel).
 // =============================================================================
 let cornerTaps = [];
 function onCornerTap(corner, e) {
@@ -1635,7 +1644,7 @@ function onCornerTap(corner, e) {
   cornerTaps = cornerTaps.filter((c) => now - c.t < CONFIG.adminTapWindowMs);
   cornerTaps.push({ corner, t: now });
   const lastThree = cornerTaps.slice(-3).map((c) => c.corner).join(',');
-  if (lastThree === 'TL,TR,TL') { cornerTaps = []; openAdmin(); }
+  if (lastThree === 'TL,TR,TL') { cornerTaps = []; endSession('the experimenter tapped the corners'); }
 }
 els.cornerTL.addEventListener('pointerdown', (e) => onCornerTap('TL', e));
 els.cornerTR.addEventListener('pointerdown', (e) => onCornerTap('TR', e));
