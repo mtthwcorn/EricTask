@@ -23,7 +23,8 @@ html, body {
 /* The task area fills the whole screen */
 #arena { position: fixed; inset: 0; background: var(--bg); }
 
-#dot { position: absolute; border-radius: 50%; }
+/* will-change: the dot gets its own layer, so growing and fading never repaint the screen */
+#dot { position: absolute; border-radius: 50%; will-change: transform, opacity; }
 
 /* Invisible 100x100 px corner zones (above the task area) */
 .corner { position: fixed; top: 0; width: 100px; height: 100px; z-index: 10; }

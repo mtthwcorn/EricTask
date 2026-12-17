@@ -24,7 +24,7 @@ const DB_VERSION = 3; // only change this if you change the database layout belo
                       // (v2 added the `events` store, v3 the `touches` store;
                       // existing data is kept)
 
-// The database has three "object stores" (think: three tables):
+// The database has five "object stores" (think: five tables):
 //   sessions    — one record per session (subject, start/end clocks, settings)
 //   trials      — one record per trial
 //   clockChecks — one record per clock check (tablet clock vs. a reference)
@@ -79,11 +79,13 @@ function openDB() {
 // Small helper: run a function inside a database transaction and resolve
 // only when the transaction has COMPLETED (i.e. the data is safely written).
 // durability 'strict' asks the browser to flush to disk before reporting
-// success, which matters if the battery dies right after a trial.
-async function withStore(storeName, mode, fn) {
+// success, which matters if the battery dies right after a trial. The touch
+// trace is written with 'relaxed' (no forced flush each second: much less
+// disk work during a session; a power cut could lose its last moments).
+async function withStore(storeName, mode, fn, durability = 'strict') {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, mode, { durability: 'strict' });
+    const tx = db.transaction(storeName, mode, { durability });
     const store = tx.objectStore(storeName);
     let result;
     fn(store, (r) => { result = r; });
@@ -103,7 +105,7 @@ function dbPut(storeName, record) {
 
 // Insert many records in one transaction (the touch trace is written in batches).
 function dbAddMany(storeName, records) {
-  return withStore(storeName, 'readwrite', (store) => { for (const r of records) store.add(r); });
+  return withStore(storeName, 'readwrite', (store) => { for (const r of records) store.add(r); }, 'relaxed');
 }
 
 // Read every record in a store.
@@ -127,13 +129,14 @@ function dbCount(storeName, exportedValue) {
 // Mark the listed records as exported (exported = 1).
 // We pass the exact keys that went into the export file, so a record that was
 // written after the export started can never be marked by mistake.
+// (A read and a write per key; measured faster than a cursor pass.)
 function dbMarkExported(storeName, keys) {
   return withStore(storeName, 'readwrite', (store) => {
     for (const key of keys) {
       const getReq = store.get(key);
       getReq.onsuccess = () => {
         const rec = getReq.result;
-        if (rec) { rec.exported = 1; store.put(rec); }
+        if (rec && rec.exported !== 1) { rec.exported = 1; store.put(rec); }
       };
     }
   });
@@ -156,9 +159,10 @@ function dbDeleteExported(storeName) {
 // Exporting to files
 // -----------------------------------------------------------------------------
 
-// Save a text string as a file in the tablet's Downloads folder.
-function downloadText(filename, text, mimeType) {
-  const blob = new Blob([text], { type: mimeType });
+// Save text as a file in the tablet's Downloads folder. `parts` is a string or
+// an array of strings (joined by the Blob, without one huge string in memory).
+function downloadText(filename, parts, mimeType) {
+  const blob = new Blob(Array.isArray(parts) ? parts : [parts], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -170,11 +174,13 @@ function downloadText(filename, text, mimeType) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-// Turn a list of records into CSV text (one row per record).
-// Columns are every field that appears in any record, in first-seen order.
-function trialsToCSV(trials) {
-  const columns = [];
-  for (const t of trials) for (const k of Object.keys(t)) if (!columns.includes(k)) columns.push(k);
+// Turn a list of records into CSV lines (one row per record, each ending in a
+// line break), ready for downloadText. Columns are every field that appears
+// in any record, in first-seen order.
+function recordsToCSV(records) {
+  const seen = new Set();
+  for (const t of records) for (const k in t) seen.add(k);
+  const columns = [...seen];
 
   const escape = (v) => {
     if (v === null || v === undefined) return '';
@@ -183,9 +189,9 @@ function trialsToCSV(trials) {
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
 
-  const lines = [columns.join(',')];
-  for (const t of trials) lines.push(columns.map((c) => escape(t[c])).join(','));
-  return lines.join('\n');
+  const lines = [columns.join(',') + '\n'];
+  for (const t of records) lines.push(columns.map((c) => escape(t[c])).join(',') + '\n');
+  return lines;
 }
 
 // "2026-11-10T14:03:22.123Z" -> "20261110-090322" (local time, file-name safe)
@@ -232,23 +238,25 @@ async function exportAllData() {
   const jsonName = `${prefix}_full.json`;
   const files = [csvName];
 
-  downloadText(csvName, trialsToCSV(trials), 'text/csv');
+  downloadText(csvName, recordsToCSV(trials), 'text/csv');
   // Chrome may ask once "Allow this site to download multiple files?" —
   // tap Allow. The short pauses make the later downloads more reliable.
   await sleep(1000);
   if (touches.length) {
-    downloadText(touchesName, trialsToCSV(touches), 'text/csv');
+    downloadText(touchesName, recordsToCSV(touches), 'text/csv');
     files.push(touchesName);
     await sleep(1000);
   }
   files.push(jsonName);
   downloadText(jsonName, JSON.stringify({ exportInfo, sessions, trials, clockChecks, events }, null, 1), 'application/json');
 
-  await dbMarkExported('sessions', sessions.map((s) => s.sessionId));
-  await dbMarkExported('trials', trials.map((t) => t.trialKey));
-  await dbMarkExported('clockChecks', clockChecks.map((c) => c.checkKey));
-  await dbMarkExported('events', events.map((e) => e.eventKey));
-  await dbMarkExported('touches', touches.map((t) => t.touchKey));
+  await Promise.all([
+    dbMarkExported('sessions', sessions.map((s) => s.sessionId)),
+    dbMarkExported('trials', trials.map((t) => t.trialKey)),
+    dbMarkExported('clockChecks', clockChecks.map((c) => c.checkKey)),
+    dbMarkExported('events', events.map((e) => e.eventKey)),
+    dbMarkExported('touches', touches.map((t) => t.touchKey)),
+  ]);
 
   try { localStorage.setItem('lastExportIso', exportInfo.exportedAtIso); } catch (e) { /* ignore */ }
 

@@ -4,7 +4,7 @@
     1. start-screen : subject name + Start button (what you see first)
     2. arena        : the black task area where the dot appears
     3. corner-tl/tr : invisible tap zones that open the experimenter panel
-    4. admin        : the experimenter panel (pump, export, clock checks, resume/end)
+    4. admin        : the experimenter panel (pump, export, clock checks), from the start screen
     5. pump-box     : juice pump controls. There is only one copy; task.js moves
                       it into whichever screen (start or panel) is showing.
   The `hidden` attribute hides an element; task.js shows/hides them.
@@ -116,7 +116,7 @@
     <p id="halt-msg" hidden></p>
   </div>
 
-  <!-- 3. HIDDEN CORNERS: tap top-left, top-right, top-left to open the panel -->
+  <!-- 3. HIDDEN CORNERS: tap top-left, top-right, top-left to end the session -->
   <div id="corner-tl" class="corner" hidden></div>
   <div id="corner-tr" class="corner" hidden></div>
 
@@ -149,8 +149,6 @@
     </section>
 
     <section>
-      <button id="resume-btn" class="big">Resume task</button>
-      <button id="end-btn" class="danger">End session</button>
       <button id="close-admin-btn">Close</button>
     </section>
   </div>
@@ -173,7 +171,7 @@
       <button id="give-reward-btn">Give one reward now</button>
       <button id="stop-pump-btn" class="danger">Stop pump</button>
     </div>
-    <!-- Touch-or-button cue task only; the amount and speed are in config.js -->
+    <!-- Touch tasks only; the amount and speed are in config.js -->
     <div id="fill-row" hidden>
       <button id="fill-pump-btn">Fill/empty pump</button>
       <span id="fill-note" class="hint"></span>

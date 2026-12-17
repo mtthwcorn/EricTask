@@ -177,8 +177,6 @@ const els = {
   manualClockBtn: $('manual-clock-btn'),
   onlineClockBtn: $('online-clock-btn'),
   clockMsg: $('clock-msg'),
-  resumeBtn: $('resume-btn'),
-  endBtn: $('end-btn'),
   closeAdminBtn: $('close-admin-btn'),
   version: $('version'),
   // pump controls
@@ -438,18 +436,9 @@ function needsRelease() {
   return isAnywhereMode(session.taskMode) && (session.releaseMode === 'quick' || session.releaseMode === 'any');
 }
 
-// Restore the remembered task. v0.12 merged 'buttonCueTouch' and
-// 'releaseCue' into 'touchAnywhere' (with the release option), and removed
-// the green-screen 'anywhere' and 'dot' tasks: tablets that remembered one
-// of those start on the new task instead.
+// Restore the remembered task (an unknown or removed one falls back to the default).
 function loadTaskChoice() {
-  let mode = loadSetting(TASK_MODE_KEY);
-  if (mode === 'buttonCueTouch' || mode === 'releaseCue') {
-    if (loadSetting(RELEASE_MODE_KEY) === null) saveSetting(RELEASE_MODE_KEY, mode === 'releaseCue' ? 'quick' : 'none');
-    const oldIti = loadSetting(itiKey(mode));
-    if (loadSetting(itiKey('touchAnywhere')) === null && oldIti !== null) saveSetting(itiKey('touchAnywhere'), oldIti);
-    mode = 'touchAnywhere';
-  }
+  const mode = loadSetting(TASK_MODE_KEY);
   els.taskMode.value = TASK_MODES.includes(mode) ? mode : CONFIG.defaultTaskMode;
   const release = loadSetting(RELEASE_MODE_KEY);
   els.releaseMode.value = RELEASE_MODES.includes(release) ? release : 'none';
@@ -803,19 +792,19 @@ async function endSession(reason) {
   logEvent('sessionEnd', reason);
   await saveSession();
   flushTouches();
+  const summary = sessionSummary();
   session = null;
   dotSide = nextDotSide = null;
 
   disarmBackTrap();
   releaseWakeLock();
   exitFullscreen();
-  closeAdmin();
   els.arena.hidden = true;
   els.cornerTL.hidden = true;
   els.cornerTR.hidden = true;
   els.startScreen.hidden = false;
   els.haltMsg.hidden = true;
-  els.startMsg.textContent = reason ? `Session ended and saved: ${reason}.` : 'Session ended and saved.';
+  els.startMsg.textContent = (reason ? `Session ended and saved: ${reason}.` : 'Session ended and saved.') + ' ' + summary;
   refreshStartStatus();
   applyUpdateIfIdle();
 }
@@ -972,19 +961,21 @@ els.arena.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (state === 'cue') {
     if (continueHold(e)) return;                      // the screen lost the finger for a moment
+    // Can this touch start a trial? (Not during the interval, nor while a finger is timed.)
+    const open = performance.now() >= touchLockedUntil && !heldTouch;
     if (cueTrial) cueTrial.touchesDuringCue++;       // dot already big: just count it
-    else if (session.taskMode === 'cueDotTouch' && performance.now() >= touchLockedUntil && !heldTouch) {
+    else if (session.taskMode === 'cueDotTouch' && open) {
       // Only a touch within the hit radius of the dot's center counts. It
       // brings the dot to full opacity; juice comes on release (above).
       const d = Math.hypot(e.clientX - window.innerWidth / 2, e.clientY - window.innerHeight / 2);
       if (d <= session.cueHitRadiusPx) { holdTouch(e, d); showDotOpacity(); }
       else { cueMissCount++; counts.miss++; }
     }
-    else if (session.taskMode === 'lateralTouch' && performance.now() >= touchLockedUntil && !heldTouch && !onDotSide(e)) {
+    else if (session.taskMode === 'lateralTouch' && open && !onDotSide(e)) {
       wrongSideCount++; counts.wrongSide++; counts.miss++; // the other half: nothing
     }
-    else if (needsRelease() && performance.now() >= touchLockedUntil && !heldTouch) { holdTouch(e); startHoldRamp(); }
-    else if (isAnywhereMode(session.taskMode) && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e);
+    else if (needsRelease() && open) { holdTouch(e); startHoldRamp(); }
+    else if (isAnywhereMode(session.taskMode) && !needsRelease() && performance.now() >= touchLockedUntil) touchReward(e); // (a 2nd finger may pay too, as before)
     else itiTouchCount++;                             // button-cue task, during the interval, or a 2nd finger
   }
 });
@@ -1088,6 +1079,9 @@ async function readButtonDose() {
   refreshPump();
 }
 
+// A message under the pump controls.
+function pumpNote(msg) { els.pumpNote.hidden = false; els.pumpNote.textContent = msg; }
+
 // Stop the pump if it is connected; never throws.
 function stopPumpQuietly() {
   if (link.device?.gatt.connected) runner.stop().catch(() => {});
@@ -1102,10 +1096,7 @@ function placePumpBox(slot) { slot.appendChild(els.pumpBox); refreshPump(); }
 
 // requestDevice (the Bluetooth chooser) must run directly inside the tap.
 els.connectBtn.addEventListener('click', () => { link.connect(); });
-els.disconnectBtn.addEventListener('click', async () => {
-  if (session && session.rewardMode === 'juice') pauseTask();
-  await link.disconnect();
-});
+els.disconnectBtn.addEventListener('click', () => link.disconnect());
 els.stopPumpBtn.addEventListener('click', () => { runner.stop().catch(() => {}); });
 
 els.rewardMl.addEventListener('input', () => {
@@ -1141,7 +1132,7 @@ function fillPlanPreview() {
 }
 
 els.fillPumpBtn.addEventListener('click', async () => {
-  const note = (msg) => { els.pumpNote.hidden = false; els.pumpNote.textContent = msg; };
+  const note = pumpNote;
   if (fillPulse || manualPulse || !pumpReady()) { note('Fill/empty skipped: the pump is busy or not connected.'); return; }
   let plan;
   let status = 'delivered';
@@ -1183,9 +1174,8 @@ document.addEventListener('keydown', (e) => {
   giveManualReward('key ' + e.key);
 });
 
-// One manual reward of the current mL per hit. Skipped (and logged) if the
-// pump isn't ready or a reward is already running: rewards never queue up.
-// Touch-or-button cue task: a touch gives juice (mL per hit) and grows the dot.
+// A touch reward (touch tasks): juice (mL per hit) and the dot grows.
+// dist: touch the cue dot, distance from its center; hold: release tasks, the hold.
 async function touchReward(e, dist, hold) {
   const touch = { touchX: e.clientX, touchY: e.clientY, touchPerfMs: e.timeStamp, pointerType: e.pointerType,
     touchDistPx: dist ?? null, holdMs: hold?.holdMs ?? null, releasePerfMs: hold?.releasePerfMs ?? null, reTouches: hold?.reTouches ?? null };
@@ -1200,8 +1190,11 @@ async function touchReward(e, dist, hold) {
   if (!cueTrial && touchLockedUntil === Infinity) { touchLockedUntil = 0; showDotOpacity(); } // (reward was skipped)
 }
 
+// One reward of the current mL per hit (a touch, a key, the panel button).
+// Skipped (and logged) if the pump isn't ready or a reward is already
+// running: rewards never queue up.
 async function giveManualReward(source, touch) {
-  const note = (msg) => { els.pumpNote.hidden = false; els.pumpNote.textContent = msg; };
+  const note = pumpNote;
   if (manualPulse || fillPulse || !pumpReady()) {
     const why = !link.device?.gatt.connected ? 'pump not connected' : 'a reward is already running';
     logEvent('manualRewardSkipped', `${source}: ${why}`);
@@ -1294,13 +1287,11 @@ function refreshPump() {
     : speedSupported === false ? 'Speed control not available on this Arduino: upload the v4 firmware. Running at full speed.'
     : deviceSpeedPct === desiredSpeedPct() ? `Arduino set to ${deviceSpeedPct}%.`
     : `Arduino at ${deviceSpeedPct}%; sending ${desiredSpeedPct()}%…`;
-  // Manual reward only while no trial is running (the task is paused, or no session).
-  const taskIdle = !session || state === 'paused' || state === 'cue';
-  els.giveRewardBtn.disabled = !pumpReady() || !planOK || !taskIdle;
+  els.giveRewardBtn.disabled = !pumpReady() || !planOK;
   els.stopPumpBtn.disabled = !connected;
   els.startJuiceBtn.disabled = !pumpReady() || !planOK || !!fillPulse;
 
-  // Fill/empty button: touch-or-button cue task only, while no trial is running.
+  // Fill/empty button: touch tasks only, between sessions.
   els.fillRow.hidden = !isTouchCueMode(els.taskMode.value);
   let fillOK = false;
   try {
@@ -1309,7 +1300,7 @@ function refreshPump() {
     els.fillNote.textContent = fillPulse ? 'running…'
       : `${f.requestedMl} mL at ${f.speedPct}% speed (${f.seconds.toFixed(1)} s). Rewards keep mL per hit and the speed above.`;
   } catch (e) { els.fillNote.textContent = e.message; }
-  els.fillPumpBtn.disabled = !pumpReady() || !fillOK || !!fillPulse || !!manualPulse || (session && state !== 'paused');
+  els.fillPumpBtn.disabled = !pumpReady() || !fillOK || !!fillPulse || !!manualPulse || !!session;
 }
 
 // =============================================================================
@@ -1463,6 +1454,7 @@ function setCueBig(big) {
 // `source` = 'physical button', 'key AudioVolumeUp', 'panel button', ...
 function cueJuiceStarted(source, plannedMs, speedPct, touch) {
   if (!session || state !== 'cue') return;
+  const anywhere = isAnywhereMode(session.taskMode); // touch anywhere or lateralized: release settings apply
   if (cueTrial) finishCueTrial('superseded'); // (shouldn't happen: one dose at a time)
   clearTimeout(cueShrinkTimer);
   trialNum++;
@@ -1479,12 +1471,12 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     touchDistPx: touch?.touchDistPx ?? null, // touch-the-cue-dot task: distance from the dot's center
     holdMs: touch?.holdMs ?? null,               // quick/any release: how long the finger was down
     reTouches: touch?.reTouches ?? null,         // quick/any release: brief lifts merged into the hold
-    releaseSettleMs: isAnywhereMode(session.taskMode) ? (session.releaseSettleMs ?? null) : null,
+    releaseSettleMs: anywhere ? (session.releaseSettleMs ?? null) : null,
     releasePerfMs: touch?.releasePerfMs ?? null, // quick/any release: when it was lifted
-    releaseMode: isAnywhereMode(session.taskMode) ? session.releaseMode : null,
-    quickRelease: isAnywhereMode(session.taskMode) ? session.quickRelease : null,
+    releaseMode: anywhere ? session.releaseMode : null,
+    quickRelease: anywhere ? session.quickRelease : null,
     maxHoldMs: isQuickRelease() ? session.maxHoldMs : null,
-    minHoldMs: isAnywhereMode(session.taskMode) ? (session.minHoldMs ?? null) : null,
+    minHoldMs: anywhere ? (session.minHoldMs ?? null) : null,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     missesBefore: session.taskMode === 'cueDotTouch' ? cueMissCount : null, // touches outside the hit radius since the last reward
     ...lateralFields(),
@@ -1610,22 +1602,18 @@ function finishAutoRecovery() {
   logEvent('autoReconnected', `after ${attempts} attempt(s)`);
   // Give the connection a moment to settle, then resume if nothing else changed.
   setTimeout(() => {
-    if (!session || state !== 'paused' || !els.admin.hidden) return;
+    if (!session || state !== 'paused') return;
     if (session.rewardMode === 'juice' && juiceProblem()) return;
     logEvent('autoResumed');
     resumeTask();
   }, 1000);
 }
 
+// After an automatic reconnection (the only way a paused session resumes).
 function resumeTask() {
   if (!session) return;
-  if (session.rewardMode === 'juice') {
-    const problem = juiceProblem();
-    if (problem) { els.adminMsg.textContent = 'Can\'t resume a juice session yet: ' + problem; return; }
-  }
   logEvent('taskResumed');
   els.haltMsg.hidden = true;
-  closeAdmin();
   enterFullscreen();
   requestWakeLock();
   startCueWaiting();
@@ -1652,25 +1640,15 @@ els.cornerTR.addEventListener('pointerdown', (e) => onCornerTap('TR', e));
 // =============================================================================
 // EXPERIMENTER PANEL
 // =============================================================================
+// Opened from the start screen only (between sessions).
 els.startAdminBtn.addEventListener('click', openAdmin);
 els.closeAdminBtn.addEventListener('click', closeAdmin);
-els.resumeBtn.addEventListener('click', resumeTask);
-els.endBtn.addEventListener('click', () => {
-  if (confirm('End this session?')) endSession();
-});
 
-async function openAdmin() {
-  if (autoRecovering) { stopAutoRecovery(); logEvent('autoRecoveryStopped', 'panel opened'); }
-  if (session && state !== 'paused') { pauseTask(); logEvent('taskPaused', 'panel opened'); }
-  if (session) await saveSession(); // keep the session record current
+function openAdmin() {
   placePumpBox(els.pumpSlotAdmin);
   els.admin.hidden = false;
   els.adminMsg.textContent = '';
   els.clockMsg.textContent = '';
-  // Buttons that only make sense during a session vs. on the start screen
-  els.resumeBtn.hidden = !session;
-  els.endBtn.hidden = !session;
-  els.closeAdminBtn.hidden = !!session;
   // Live tablet clock, so you can compare it against a reference by eye.
   clearInterval(clockTimer);
   clockTimer = setInterval(updateTabletClock, 50);
@@ -1711,7 +1689,6 @@ els.clearBtn.addEventListener('click', async () => {
   try {
     const r = await clearExportedData();
     els.adminMsg.textContent = `Cleared ${r.nTrials} trials, ${r.nSessions} sessions, ${r.nClockChecks} clock checks, ${r.nEvents} events, ${r.nTouches} touch samples.`;
-    if (session) await saveSession(); // put the running session's record back
   } catch (e) {
     els.adminMsg.textContent = 'Clear FAILED: ' + e;
   }
@@ -1841,22 +1818,24 @@ async function refreshStartStatus() {
   } catch (e) { els.startStatus.textContent = 'Storage error: ' + e; }
 }
 
+// One line of counts for a session (shown on the start screen when it ends).
+function sessionSummary() {
+  const c = counts;
+  return `${TASK_NAMES[session.taskMode] || session.taskMode}${session.sideType ? ', ' + session.sideType : ''}` +
+    `${session.quickRelease ? ', quick release' : session.releaseMode === 'any' ? ', any release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice'}: ` +
+    `${trialNum} trials, ${c.hit} touch rewards, ${c.miss} misses` +
+    (session.quickRelease ? `, held too long ${c.holdTooLong}` : '') +
+    (session.minHoldMs ? `, held too short ${c.holdTooShort}` : '') +
+    (session.taskMode === 'lateralTouch' ? `, wrong side ${c.wrongSide}` : '') +
+    `; juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
+    (c.rewardFailures ? `, ${c.rewardFailures} reward failures` : '') +
+    (c.saveErrors ? `. ${c.saveErrors} SAVE ERRORS: export now` : '') + '.';
+}
+
 async function refreshAdminStatus() {
   try {
     const s = await storageSummary();
-    const c = counts;
-    const sessionLine = session
-      ? `<b>Session:</b> ${session.sessionId} (${TASK_NAMES[session.taskMode] || session.taskMode}${session.sideType ? ', ' + session.sideType : ''}${session.quickRelease ? ', quick release' : session.releaseMode === 'any' ? ', any release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice, no juice'})<br>` +
-        `Trials ${trialNum}: ${c.hit} touch rewards, ${c.miss} misses · ` +
-        `juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
-        (session.quickRelease ? ` · held too long ${c.holdTooLong}` : '') +
-        (session.minHoldMs ? ` · held too short ${c.holdTooShort}` : '') +
-        (session.taskMode === 'lateralTouch' ? ` · wrong side ${c.wrongSide} · dot now on the ${dotSide}` +
-          (session.sideType === 'blocked' ? ` (${blockRewards} of ${session.blockTrials} in this block)` : '') : '') +
-        (c.rewardFailures ? ` · <span class="warn">${c.rewardFailures} reward failures</span>` : '') +
-        (c.saveErrors ? `<br><span class="warn">${c.saveErrors} SAVE ERRORS: export now</span>` : '') + '<br>'
-      : '<b>No session running.</b><br>';
-    els.adminStatus.innerHTML = sessionLine +
+    els.adminStatus.innerHTML =
       `<b>Stored on tablet:</b> ${s.nTrials} trials (${s.nUnexported} not exported), ${s.nSessions} sessions, ${s.nChecks} clock checks, ${s.nTouches} touch samples<br>` +
       `Storage used: ${s.used} MB of ${s.quota} MB · Protected: ${s.persisted}<br>` +
       `Last export: ${s.lastExport}`;
