@@ -36,8 +36,9 @@
     </div>
     <p id="level-desc"></p>
     <button type="button" id="level-settings-btn" class="link">Adjust settings ▸</button>
-    <!-- The settings a level sets. Hidden unless "Adjust settings" is open
-         (or the settings match no level). Changing them gives "Custom settings". -->
+    <!-- The task settings: the ones a level sets (task, side, release), then the
+         interval, dot and trace settings. Hidden unless "Adjust settings" is open
+         (or the settings match no level). Changing a level's ones gives "Custom settings". -->
     <div id="level-settings" hidden>
       <label for="task-mode">Task</label>
       <select id="task-mode">
@@ -78,41 +79,41 @@
         </span>
         <span id="release-note" class="hint"></span>
       </div>
-    </div>
-    <label for="iti-min">Inter-trial interval (seconds)</label>
-    <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
-    <input id="iti-max" type="number" min="0" max="60" step="0.1" inputmode="decimal">
-    <span id="iti-note" class="hint"></span>
-    <div id="cue-size-row">
-      <label for="cue-small">Dot size (pixels across)</label>
-      waiting <input id="cue-small" type="number" min="10" max="3000" step="10" inputmode="numeric">
-      while juice flows <input id="cue-big" type="number" min="10" max="3000" step="10" inputmode="numeric">
-    </div>
-    <div id="iti-opacity-row" hidden>
-      <label for="iti-opacity">Dot opacity (%)</label>
-      <span id="pre-touch-opacity-box" hidden>before touch <input id="pre-touch-opacity" type="number" min="0" max="100" step="5" inputmode="numeric" aria-label="Dot opacity before a touch (%)"></span>
-      during the interval <input id="iti-opacity" type="number" min="0" max="100" step="5" inputmode="numeric" aria-label="Dot opacity during the interval (%)">
-      <span id="iti-opacity-note" class="hint"></span>
-    </div>
-    <div id="cue-hit-row" hidden>
-      <label for="cue-hit">Hit radius (pixels from the dot's center)</label>
-      <input id="cue-hit" type="number" min="5" max="3000" step="5" inputmode="numeric">
-    </div>
-    <span id="size-note" class="hint"></span>
-    <div id="dot-color-row">
-      <label for="dot-color">Dot color</label>
-      <input id="dot-color" type="color">
-      <span id="dot-color-swatches">
-        <button type="button" class="swatch" data-color="#00ffff" style="background:#00ffff" aria-label="Cyan"></button>
-        <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff" aria-label="White"></button>
-        <button type="button" class="swatch" data-color="#00a651" style="background:#00a651" aria-label="Green"></button>
-        <button type="button" class="swatch" data-color="#ffff00" style="background:#ffff00" aria-label="Yellow"></button>
-        <button type="button" class="swatch" data-color="#ff0000" style="background:#ff0000" aria-label="Red"></button>
-      </span>
-    </div>
-    <div id="touch-trace-row">
-      <label><input id="touch-trace" type="checkbox"> Record the touch trace (every touch position, ~60–120 samples a second while a paw is down)</label>
-      <span class="hint">Turn off if the tablet gets hot or lags. Trials still save each rewarded touch's position.</span>
+      <label for="iti-min">Inter-trial interval (seconds)</label>
+      <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
+      <input id="iti-max" type="number" min="0" max="60" step="0.1" inputmode="decimal">
+      <span id="iti-note" class="hint"></span>
+      <div id="cue-size-row">
+        <label for="cue-small">Dot size (pixels across)</label>
+        waiting <input id="cue-small" type="number" min="10" max="3000" step="10" inputmode="numeric">
+        while juice flows <input id="cue-big" type="number" min="10" max="3000" step="10" inputmode="numeric">
+      </div>
+      <div id="iti-opacity-row" hidden>
+        <label for="iti-opacity">Dot opacity (%)</label>
+        <span id="pre-touch-opacity-box" hidden>before touch <input id="pre-touch-opacity" type="number" min="0" max="100" step="5" inputmode="numeric" aria-label="Dot opacity before a touch (%)"></span>
+        during the interval <input id="iti-opacity" type="number" min="0" max="100" step="5" inputmode="numeric" aria-label="Dot opacity during the interval (%)">
+        <span id="iti-opacity-note" class="hint"></span>
+      </div>
+      <div id="cue-hit-row" hidden>
+        <label for="cue-hit">Hit radius (pixels from the dot's center)</label>
+        <input id="cue-hit" type="number" min="5" max="3000" step="5" inputmode="numeric">
+      </div>
+      <span id="size-note" class="hint"></span>
+      <div id="dot-color-row">
+        <label for="dot-color">Dot color</label>
+        <input id="dot-color" type="color">
+        <span id="dot-color-swatches">
+          <button type="button" class="swatch" data-color="#00ffff" style="background:#00ffff" aria-label="Cyan"></button>
+          <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff" aria-label="White"></button>
+          <button type="button" class="swatch" data-color="#00a651" style="background:#00a651" aria-label="Green"></button>
+          <button type="button" class="swatch" data-color="#ffff00" style="background:#ffff00" aria-label="Yellow"></button>
+          <button type="button" class="swatch" data-color="#ff0000" style="background:#ff0000" aria-label="Red"></button>
+        </span>
+      </div>
+      <div id="touch-trace-row">
+        <label><input id="touch-trace" type="checkbox"> Record the touch trace (every touch position, ~60–120 samples a second while a paw is down)</label>
+        <span class="hint">Turn off if the tablet gets hot or lags. Trials still save each rewarded touch's position.</span>
+      </div>
     </div>
     <div id="pump-slot-start"></div>
     <button id="start-juice-btn" class="big">Start with juice</button>
@@ -169,29 +170,40 @@
 
   <!-- 5. PUMP CONTROLS (moved into the start screen or the panel by task.js) -->
   <div id="pump-box">
-    <button id="connect-btn">Connect pump</button>
-    <button id="disconnect-btn" hidden>Disconnect</button>
-    <span id="pump-label" class="pump-label">Not connected</span>
-    <span id="button-dose" class="hint"></span>
-    <label for="reward-ml">mL per hit</label>
-    <input id="reward-ml" type="number" min="0.15" max="90" step="any" inputmode="decimal" placeholder="mL">
-    <span id="dose-preview" class="hint"></span>
+    <div>
+      <button id="connect-btn">Connect pump</button>
+      <button id="disconnect-btn" hidden>Disconnect</button>
+      <span id="pump-label" class="pump-label">Not connected</span>
+    </div>
+    <div>
+      <button id="fill-pump-btn">Fill/empty pump</button>
+      <button id="stop-pump-btn" class="danger">Stop pump</button>
+    </div>
+    <button type="button" id="fill-settings-btn" class="link">Adjust settings ▸</button>
+    <!-- Fill/empty run settings, and pump details. Hidden until "Adjust settings". -->
+    <div id="fill-settings" hidden>
+      <div id="fill-row">
+        <label for="fill-speed">Fill/empty speed (%)</label>
+        <input id="fill-speed" type="number" min="10" max="100" step="5" inputmode="numeric">
+        <label for="fill-ml">mL</label>
+        <input id="fill-ml" type="number" min="0.15" max="90" step="any" inputmode="decimal">
+        <span id="fill-note" class="hint"></span>
+      </div>
+      <p class="hint"><span id="button-dose"></span></p>
+      <p class="hint">Manual juice buttons (see config.js): <span id="manual-keys"></span>.
+        Last key pressed: <b id="last-key">none yet</b></p>
+    </div>
+    <h3 class="pump-heading">Reward settings</h3>
     <div>
       <label for="pump-speed">Pump speed (%)</label>
       <input id="pump-speed" type="number" min="10" max="100" step="5" inputmode="numeric">
-      <span id="speed-note" class="hint"></span>
+      <label for="reward-ml">mL per hit</label>
+      <input id="reward-ml" type="number" min="0.15" max="90" step="any" inputmode="decimal" placeholder="mL">
     </div>
+    <p class="hint"><span id="speed-note"></span> <span id="dose-preview"></span></p>
     <div>
       <button id="give-reward-btn">Give one reward now</button>
-      <button id="stop-pump-btn" class="danger">Stop pump</button>
     </div>
-    <!-- Touch tasks only; the amount and speed are in config.js -->
-    <div id="fill-row" hidden>
-      <button id="fill-pump-btn">Fill/empty pump</button>
-      <span id="fill-note" class="hint"></span>
-    </div>
-    <p class="hint">Manual juice buttons (see config.js): <span id="manual-keys"></span>.
-      Last key pressed: <b id="last-key">none yet</b></p>
     <p id="pump-note" class="hint" hidden></p>
   </div>
 

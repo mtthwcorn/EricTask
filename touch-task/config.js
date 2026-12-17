@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.15.0',
+  appVersion: '0.15.1',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -145,7 +145,9 @@ const CONFIG = {
   // ---------------- Fill / empty pump button ----------------
   // The "Fill/empty pump" button (touch tasks only; on the start
   // screen and in the experimenter panel) runs the pump once to fill the line
-  // with juice, or to run it out. It uses these values, NOT mL per hit or the
+  // with juice, or to run it out. Its speed and mL are set under the pump
+  // box's "Adjust settings" and remembered; these are only the first-time
+  // values. It uses them, NOT mL per hit or the
   // pump speed box. When it finishes (or you tap Stop pump), the Arduino goes
   // back to the speed typed in the box, so the task's rewards are unchanged.
   // Logged as a 'pumpFill' event, not as a reward.

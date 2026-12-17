@@ -200,6 +200,10 @@ const els = {
   stopPumpBtn: $('stop-pump-btn'),
   fillRow: $('fill-row'),
   fillPumpBtn: $('fill-pump-btn'),
+  fillSettingsBtn: $('fill-settings-btn'),
+  fillSettings: $('fill-settings'),
+  fillSpeed: $('fill-speed'),
+  fillMl: $('fill-ml'),
   fillNote: $('fill-note'),
   pumpNote: $('pump-note'),
   buttonDose: $('button-dose'),
@@ -285,6 +289,8 @@ const PUMP_SERVICE_UUID = '3e61a100-27c5-4b4a-a89d-72b7b1478420';
 // Pump speed (Eric Pump v4 firmware): characteristic …a104… = current percent.
 const PUMP_SPEED_UUID = '3e61a104-27c5-4b4a-a89d-72b7b1478420';
 const PUMP_SPEED_KEY = 'nhp-touch-task-pump-speed';
+const FILL_SPEED_KEY = 'nhp-touch-task-fill-speed';     // fill/empty run: speed (%), remembered
+const FILL_ML_KEY = 'nhp-touch-task-fill-ml';           // fill/empty run: mL, remembered
 let speedSupported = null; // null = unknown/not connected, false = older firmware
 let deviceSpeedPct = null; // the speed the Arduino last reported
 let fillPulse = null;      // a fill/empty run in progress (a Promise), or null
@@ -326,6 +332,8 @@ function logEvent(type, detail) {
   els.subjectInput.addEventListener('input', () => saveSetting('lastSubject', els.subjectInput.value.trim()));
   els.rewardMl.value = loadSetting(REWARD_ML_KEY) ?? CONFIG.defaultRewardMl;
   els.pumpSpeed.value = loadSetting(PUMP_SPEED_KEY) || CONFIG.defaultPumpSpeedPct;
+  els.fillSpeed.value = loadSetting(FILL_SPEED_KEY) || CONFIG.fillPumpSpeedPct;
+  els.fillMl.value = loadSetting(FILL_ML_KEY) || CONFIG.fillPumpMl;
   loadTaskChoice();
   els.taskMode.addEventListener('change', () => {
     saveSetting(TASK_MODE_KEY, els.taskMode.value);
@@ -1240,20 +1248,29 @@ els.pumpSpeed.addEventListener('change', () => {
 // Hand reward: one pulse of the current amount (also handy for priming the line).
 els.giveRewardBtn.addEventListener('click', () => giveManualReward('panel button'));
 
-// ---------- Fill / empty pump (touch-or-button cue task) ----------
-// One run of CONFIG.fillPumpMl at CONFIG.fillPumpSpeedPct, to fill the line or
+// ---------- Fill / empty pump (touch tasks) ----------
+// One run of the fill/empty mL at the fill/empty speed (under the pump box's
+// "Adjust settings"; remembered, first-time values in config.js), to fill the line or
 // run it out. Then the Arduino goes back to the speed typed in the box, so
 // rewards keep using the task's own mL per hit and pump speed. Stop pump ends
 // it early. Not a reward: logged as a 'pumpFill' event only.
 function fillSpeedPct() {
-  const v = CONFIG.fillPumpSpeedPct;
+  const v = fieldNumber(els.fillSpeed);
   return Number.isInteger(v) && v >= 10 && v <= 100 ? v : null;
 }
+function fillMl() { return fieldNumber(els.fillMl); }
 function fillPlanPreview() {
   const pct = fillSpeedPct();
-  if (pct === null) throw new Error('fillPumpSpeedPct in config.js must be a whole number from 10 to 100.');
-  return pulsePlan(CONFIG.fillPumpMl, speedSupported === false ? 100 : pct);
+  if (pct === null) throw new Error('Fill/empty speed: enter a whole number from 10 to 100.');
+  if (!Number.isFinite(fillMl())) throw new Error('Fill/empty: enter the mL.');
+  return pulsePlan(fillMl(), speedSupported === false ? 100 : pct);
 }
+els.fillSettingsBtn.addEventListener('click', () => {
+  els.fillSettings.hidden = !els.fillSettings.hidden;
+  els.fillSettingsBtn.textContent = els.fillSettings.hidden ? 'Adjust settings ▸' : 'Hide settings ▾';
+});
+els.fillSpeed.addEventListener('input', () => { if (fillSpeedPct() !== null) saveSetting(FILL_SPEED_KEY, els.fillSpeed.value); refreshPump(); });
+els.fillMl.addEventListener('input', () => { if (Number.isFinite(fillMl())) saveSetting(FILL_ML_KEY, els.fillMl.value); refreshPump(); });
 
 els.fillPumpBtn.addEventListener('click', async () => {
   const note = pumpNote;
@@ -1265,10 +1282,10 @@ els.fillPumpBtn.addEventListener('click', async () => {
   refreshPump();
   try {
     const want = fillSpeedPct();
-    fillPlanPreview(); // checks the config values before touching the speed
+    fillPlanPreview(); // checks the boxes before touching the speed
     await applySpeed(want);
     // Older firmware runs at full speed whatever we ask.
-    plan = pulsePlan(CONFIG.fillPumpMl, speedSupported ? deviceSpeedPct : 100);
+    plan = pulsePlan(fillMl(), speedSupported ? deviceSpeedPct : 100);
     logEvent('pumpFillStart', `${plan.requestedMl} mL, ${plan.durationMs} ms at ${plan.speedPct}% speed`);
     note(`Filling/emptying: ${plan.requestedMl} mL (${plan.seconds.toFixed(1)} s at ${plan.speedPct}%). Stop pump ends it early.`);
     await runner.pulse(plan.seconds);
@@ -1398,32 +1415,29 @@ function refreshPump() {
   els.connectBtn.disabled = !navigator.bluetooth || !window.isSecureContext || link.phase === 'connecting';
   els.disconnectBtn.hidden = !connected;
 
+  // Reward settings: notes only when something needs fixing.
   let planOK = false;
   try {
-    const plan = pulsePlan(Number(els.rewardMl.value), previewSpeedPct());
+    pulsePlan(Number(els.rewardMl.value), previewSpeedPct());
     planOK = els.rewardMl.value !== '' && desiredSpeedPct() !== null;
-    els.dosePreview.textContent = `= ${plan.seconds.toFixed(2)} s pump run at ${plan.speedPct === 100 ? 'full speed' : plan.speedPct + '% speed'}` +
-      ` (estimate; ${PUMP_ML_PER_MINUTE} mL/min at full speed)`;
+    els.dosePreview.textContent = els.rewardMl.value === '' ? 'Enter the mL per hit.' : '';
   } catch (e) {
     els.dosePreview.textContent = e.message;
   }
-  els.speedNote.textContent = desiredSpeedPct() === null ? 'Enter a whole number from 10 to 100.'
-    : !connected || speedSupported === null ? (desiredSpeedPct() < 100 ? 'Lower = gentler, longer stream. Sent when the pump connects.' : '')
-    : speedSupported === false ? 'Speed control not available on this Arduino: upload the v4 firmware. Running at full speed.'
-    : deviceSpeedPct === desiredSpeedPct() ? `Arduino set to ${deviceSpeedPct}%.`
-    : `Arduino at ${deviceSpeedPct}%; sending ${desiredSpeedPct()}%…`;
+  els.speedNote.textContent = desiredSpeedPct() === null ? 'Pump speed: enter a whole number from 10 to 100.'
+    : connected && speedSupported === false ? 'Speed control not available on this Arduino: upload the v4 firmware. Running at full speed.'
+    : '';
   els.giveRewardBtn.disabled = !pumpReady() || !planOK;
   els.stopPumpBtn.disabled = !connected;
   els.startJuiceBtn.disabled = !pumpReady() || !planOK || !!fillPulse;
 
-  // Fill/empty button: touch tasks only, between sessions.
-  els.fillRow.hidden = !isTouchCueMode(els.taskMode.value);
+  // Fill/empty button and its settings: touch tasks only, between sessions.
+  els.fillRow.hidden = els.fillPumpBtn.hidden = !isTouchCueMode(els.taskMode.value);
   let fillOK = false;
   try {
-    const f = fillPlanPreview();
+    fillPlanPreview();
     fillOK = true;
-    els.fillNote.textContent = fillPulse ? 'running…'
-      : `${f.requestedMl} mL at ${f.speedPct}% speed (${f.seconds.toFixed(1)} s). Rewards keep mL per hit and the speed above.`;
+    els.fillNote.textContent = fillPulse ? 'running…' : '';
   } catch (e) { els.fillNote.textContent = e.message; }
   els.fillPumpBtn.disabled = !pumpReady() || !fillOK || !!fillPulse || !!manualPulse || !!session;
 }

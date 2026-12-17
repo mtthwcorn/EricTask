@@ -66,7 +66,7 @@ button:disabled { opacity: 0.5; }
 #pump-box { margin: 8px 0; }
 #pump-box label { display: inline-block; margin: 0 6px 0 12px; }
 #reward-ml { width: 110px; }
-#iti-min, #iti-max, #pump-speed, #dot-diameter, #cue-small, #cue-big, #cue-hit, #max-hold, #min-hold, #release-settle, #iti-opacity, #pre-touch-opacity, #block-trials { width: 90px; }
+#iti-min, #iti-max, #pump-speed, #fill-speed, #fill-ml, #dot-diameter, #cue-small, #cue-big, #cue-hit, #max-hold, #min-hold, #release-settle, #iti-opacity, #pre-touch-opacity, #block-trials { width: 90px; }
 .pump-label { font-size: 16px; margin: 0 8px; color: #9fe0a8; }
 
 /* Dim message on the black task screen after the task stops itself */
@@ -91,3 +91,9 @@ button:disabled { opacity: 0.5; }
 button.link { background: none; border: none; color: #7cc4ff; padding: 6px 0; font-size: 16px; }
 #level-settings { border-left: 2px solid #333; padding-left: 12px; margin: 4px 0 8px; }
 #min-hold-max { width: 90px; }
+
+/* Pump box: "Reward settings" heading and the fill/empty settings */
+.pump-heading { font-size: 22px; font-weight: 500; margin: 14px 0 4px; }
+#pump-box > div > label:first-child { margin-left: 0; }
+#fill-settings { border-left: 2px solid #333; padding-left: 12px; margin: 4px 0 8px; }
+#fill-settings .hint { margin: 6px 0; }

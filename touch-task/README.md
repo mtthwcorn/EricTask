@@ -88,7 +88,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 
    Where a minimum hold is a range, each hold draws its own minimum uniformly between the two values; the trial records the value it drew as `minHoldMs`. A level only sets the task, release, side and minimum hold. The interval, dot sizes, opacities, color and stay-lifted time stay as they are. The levels are listed in `config.js` (`levels`), so you can change them there.
 
-   **Adjust settings ▸** shows the boxes a level sets (Task, Side, Release, minimum hold). Changing any of them by hand selects no tile and shows **Custom settings**; the Button cue and Touch the cue dot tasks are only there. Sessions save `level` (the number, empty for custom) and `levelName`, and every trial saves `level` too.
+   **Adjust settings ▸** (under the level description) shows all the task settings: the boxes a level sets (Task, Side, Release, minimum hold), then the inter-trial interval, dot sizes, dot opacity, dot color and **Record the touch trace**. They're hidden otherwise, and keep their values while hidden. Changing any of the level's boxes by hand selects no tile and shows **Custom settings**; the Button cue and Touch the cue dot tasks are only there. Sessions save `level` (the number, empty for custom) and `levelName`, and every trial saves `level` too.
 
    The settings under **Adjust settings**:
    - **Touch anywhere (dot grows, juice on a touch or the button)**: a **touch anywhere** gives juice (the **mL per hit**) and makes the dot grow. Choose the **Release** option on the start screen:
@@ -121,7 +121,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
    **Dot color** is set on the start screen too, with a color picker and quick buttons for cyan, white, green, yellow and red. It starts as green, and all the tasks share it. The color is remembered on the tablet, and each session saves the color it used (`dotColor`).
 
    *Before v0.12 there were two more tasks, a green-screen "Touch anywhere" and "Touch the dot". They were removed. "Touch or button cue" and "Quick-release cue" became the new Touch anywhere, without and with quick release. A tablet that had one of them selected opens on the new task with the matching Release choice and its old interval.*
-2. Tap **Connect pump**. Enter **mL per hit**; the screen shows the matching pump run time at 90 mL/min.
+2. Tap **Connect pump**. Under **Reward settings**, set **Pump speed (%)** and **mL per hit**. A note appears under them only if a value needs fixing.
 3. Tap **Start with juice**. This button stays disabled until the pump is connected and the amount is valid. **Start practice (no juice)** runs the task without juice; the pump is never used.
 4. On each rewarded touch, the tablet sends **one timed command** to the pump. Rewards never queue up: a touch while the pump is still running gives no extra juice.
 5. To **end the session**, tap the invisible **top-left, top-right, top-left** corners within 3 seconds. This stops the pump, ends and saves the session (`endReason` = *the experimenter tapped the corners*), and returns to the start screen, which shows a one-line summary of the session (trials, rewards, misses, juice delivered). (Before v0.14.1 these taps opened the experimenter panel instead.) The **experimenter panel** opens from the start screen's **Experimenter panel (export / clock)** button. In the panel you can:
@@ -136,7 +136,7 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 
 The pump box (on the start screen and in the experimenter panel) has **Pump speed (%)**, from 10 to 100. Lower speed means a slower, gentler stream.
 
-- **Same amount, delivered more slowly:** at lower speed, each reward runs proportionally longer, so the estimated mL per hit stays about the same. For example, 0.3 mL is a 0.2 s run at 100% and a 0.4 s run at 50%. The screen shows the run time.
+- **Same amount, delivered more slowly:** at lower speed, each reward runs proportionally longer, so the estimated mL per hit stays about the same. For example, 0.3 mL is a 0.2 s run at 100% and a 0.4 s run at 50%.
 - **Approximate below 100%:** the 90 mL/min rate is for full speed, and real flow at lower speeds isn't exactly proportional. Very low settings (below about 20–30%) may not turn the motor at all.
 - **Needs the Eric Pump v4 firmware** (see `firmware/README.md`). With older firmware the box says *Speed control not available* and rewards run at full speed.
 - **Applied automatically:** the Arduino resets to 100% whenever it connects, so the task sends your speed after each connection and checks it before every reward. Changes apply from the next reward. The value is remembered on the tablet, and each trial records the speed used (`pumpSpeedPct`).
@@ -146,7 +146,7 @@ The pump box (on the start screen and in the experimenter panel) has **Pump spee
 
 When **Touch anywhere** or **Touch the cue dot** is selected, the pump box has a **Fill/empty pump** button. Use it to fill the line with juice before a session, or to run the line out afterward.
 
-- **One tap runs 6 mL at 100% speed** (a 4 s run). Set the amount and speed in `config.js`: `fillPumpMl` (0.15–90) and `fillPumpSpeedPct` (10–100). The note beside the button shows the current values and run time.
+- **One tap runs the fill/empty mL at the fill/empty speed.** Set them under the pump box's **Adjust settings ▸** (below the Fill/empty and Stop pump buttons): **Fill/empty speed (%)** (10–100) and **mL** (0.15–90). The tablet remembers them; the first-time values are `fillPumpSpeedPct` (100) and `fillPumpMl` (6) in `config.js`. The same section shows the physical button's saved dose and the manual juice keys.
 - **The task's own settings aren't changed.** When the run ends, the Arduino goes back to the **Pump speed (%)** in the box, and rewards keep using **mL per hit**. Tap **Stop pump** to end a run early; the speed is restored then too.
 - **Only between sessions or with the panel open.** The button is disabled while the task is running. While a fill runs, **Start with juice** and other rewards wait for it to finish.
 - **Logged, but not as a reward:** each run is saved as `pumpFillStart` and `pumpFill` events, with the mL, run time, speed and result.
