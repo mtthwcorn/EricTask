@@ -72,12 +72,30 @@ The repository's `vercel.json` makes every deployment do four things, in order:
 
 ## Part 3: Daily use
 
-1. Open the app from its icon, type the **subject** name, and choose the **Task**:
+1. Open the app from its icon, type the **subject** name, and tap a **Level**. The line under the subject name shows the level of that subject's last juice session (practice sessions don't change it), and typing a subject with a recorded level selects that level. The text under the tiles says what the selected level does.
+
+   | Level | Name | What it sets |
+   |---|---|---|
+   | 1 | Touch | Touch anywhere, no release needed: juice on the touch |
+   | 2 | Tap | Touch anywhere, any release, minimum hold 25 ms |
+   | 3 | Hold 1 | Touch anywhere, any release, minimum hold 100–150 ms |
+   | 4 | Hold 2 | Touch anywhere, any release, minimum hold 100–250 ms |
+   | 5 | Hold 3 | Touch anywhere, any release, minimum hold 200–350 ms |
+   | 6 | Left | Lateralized, left side, any release, minimum hold 200–350 ms |
+   | 7 | Right | Lateralized, right side, any release, minimum hold 200–350 ms |
+   | 8 | Block L·R | Lateralized, blocked (10 rewarded trials per side, starting left), any release, minimum hold 200–350 ms |
+   | 9 | Rand L·R | Lateralized, random side, any release, minimum hold 200–350 ms |
+
+   Where a minimum hold is a range, each hold draws its own minimum uniformly between the two values; the trial records the value it drew as `minHoldMs`. A level only sets the task, release, side and minimum hold. The interval, dot sizes, opacities, color and stay-lifted time stay as they are. The levels are listed in `config.js` (`levels`), so you can change them there.
+
+   **Adjust settings ▸** shows the boxes a level sets (Task, Side, Release, minimum hold). Changing any of them by hand selects no tile and shows **Custom settings**; the Button cue and Touch the cue dot tasks are only there. Sessions save `level` (the number, empty for custom) and `levelName`, and every trial saves `level` too.
+
+   The settings under **Adjust settings**:
    - **Touch anywhere (dot grows, juice on a touch or the button)**: a **touch anywhere** gives juice (the **mL per hit**) and makes the dot grow. Choose the **Release** option on the start screen:
      - **No release needed**: the juice starts as soon as a finger touches the screen.
      - **Quick release**: the juice comes when the finger is **lifted**, and only if it was lifted within the release window typed next to it (in ms, default 800). A longer hold gives nothing and the dot doesn't grow. It's saved as a trial with `outcome` = `holdTooLong`, so hold times can be tracked; a touch the system cancels counts as too long too. Each touch trial records `holdMs` (how long the finger was down), `releasePerfMs` and `maxHoldMs`. The end-of-session summary counts held-too-long touches. Only one finger is timed at a time; other fingers are counted but not judged.
      - **Any release**: like quick release, but with no time limit. The monkey can hold as long as it likes; the juice comes, and the dot grows, only when the finger is **lifted**. Each touch trial records `holdMs` and `releasePerfMs`. A touch the system cancels (for example, the hand slides off into a system gesture) gives nothing and is saved with `outcome` = `touchCancelled`.
-     - **Minimum hold** (quick and any release): the **held at least … ms** box. A finger lifted sooner gives nothing, the dot doesn't grow, and it's saved with `outcome` = `holdTooShort`. Use it if the screen loses track of a paw for a moment and a still-resting hand looks like a quick lift. 0 turns it off (the default). For quick release it must be shorter than the release window, so the juice comes for a lift between the two. The tablet remembers it; sessions and trials save it as `minHoldMs`, and the end-of-session summary counts held-too-short touches. While the finger is down, the dot **fades in** from the *before touch* opacity to 100% over the minimum hold, so it's fully opaque exactly when a lift would pay; a lift before that puts it back to the before-touch opacity. (If the before-touch opacity is 100, there's nothing to fade.)
+     - **Minimum hold** (quick and any release): the **held at least … to … ms** boxes. Each hold draws its own minimum uniformly between the two numbers (type the same number twice for a fixed minimum). A finger lifted sooner gives nothing, the dot doesn't grow, and it's saved with `outcome` = `holdTooShort`. Use it if the screen loses track of a paw for a moment and a still-resting hand looks like a quick lift. 0 to 0 turns it off (the default). For quick release the higher number must be shorter than the release window, so the juice comes for a lift between the two. The tablet remembers them; sessions save the range as `minHoldMs` (lowest) and `minHoldMaxMs` (highest), each touch trial saves the minimum its hold drew as `minHoldMs`, and the end-of-session summary counts held-too-short touches. While the finger is down, the dot **fades in** from the *before touch* opacity to 100% over that hold's minimum, so it's fully opaque exactly when a lift would pay; a lift before that puts it back to the before-touch opacity. (If the before-touch opacity is 100, there's nothing to fade.)
      - **Stay lifted** (quick and any release): the **stay lifted … ms** box. A lift only counts once the finger has stayed off the screen this long. If a touch comes sooner, the tablet treats it as the screen briefly losing the paw, and the same hold goes on, timed from the first touch. This catches flickers at any point in a hold, including after a long one, which the minimum hold can't. The juice comes this much after the real lift, so keep it short (try 100). 0 turns it off (the default). Each touch trial records how many brief lifts were merged into its hold as `reTouches`; sessions and trials save the setting as `releaseSettleMs`.
 
      Sessions and trials save the choice as `releaseMode` (`none`, `quick` or `any`) and as `quickRelease` (`true` or `false`), and quick-release sessions save the window as `maxHoldMs`; quick and any release also save `minHoldMs`.
@@ -246,6 +264,7 @@ Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice
 | Field | Meaning |
 |---|---|
 | `trialNum`, `sessionId`, `subject` | Trial number within the session, the session ID, and the subject name |
+| `level` | The training level (1–9) the session was started at; empty for custom settings (missing before v0.15.0) |
 | `taskMode` | `touchAnywhere`, `lateralTouch`, `buttonCue` or `cueDotTouch` (older data: `buttonCueTouch`, `releaseCue`, `anywhere`, `dot`) |
 | `releaseMode` | Touch anywhere and Lateralized touch: `none`, `quick` or `any` (empty in the other tasks; missing before v0.12.2) |
 | `quickRelease` | Touch anywhere and Lateralized touch: `true` for quick release, `false` otherwise (empty in the other tasks) |
@@ -255,7 +274,7 @@ Each reward is one trial record: `touchJuice` for a rewarded touch, `manualJuice
 | `rewardSource` | `touch`, `physical button`, `key AudioVolumeUp` (or another key), or `panel button` |
 | `touchX`, `touchY`, `touchPerfMs`, `pointerType` | Where and when the rewarded touch was, in CSS pixels from the top-left corner |
 | `touchDistPx`, `hitRadiusPx`, `missesBefore` | Touch the cue dot: distance from the dot's center, the hit radius, and misses since the last reward |
-| `holdMs`, `releasePerfMs`, `maxHoldMs`, `minHoldMs` | Quick and any release, and Touch the cue dot: how long the finger was down and when it was lifted; quick release also has the release window, and quick and any release the minimum hold |
+| `holdMs`, `releasePerfMs`, `maxHoldMs`, `minHoldMs` | Quick and any release, and Touch the cue dot: how long the finger was down and when it was lifted; quick release also has the release window, and quick and any release the minimum this hold drew from the session's range (empty for juice given by hand; before v0.15.0 it was the session's single minimum) |
 | `reTouches`, `releaseSettleMs` | Quick and any release: how many brief lifts were merged into the hold, and the stay-lifted time |
 | `rewardStartPerfMs`, `rewardEndPerfMs` | When the juice started and stopped. For the physical button, this is when the tablet *saw* the pump start, a few hundredths of a second after the press. |
 | `rewardDurationMs` | Pump run time |

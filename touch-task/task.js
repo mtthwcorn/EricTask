@@ -138,6 +138,12 @@ const els = {
   maxHold: $('max-hold'),
   minHoldBox: $('min-hold-box'),
   minHold: $('min-hold'),
+  minHoldMax: $('min-hold-max'),
+  lastLevel: $('last-level'),
+  levelLadder: $('level-ladder'),
+  levelDesc: $('level-desc'),
+  levelSettingsBtn: $('level-settings-btn'),
+  levelSettings: $('level-settings'),
   releaseSettle: $('release-settle'),
   releaseSettleBox: $('release-settle-box'),
   releaseNote: $('release-note'),
@@ -234,11 +240,14 @@ const RELEASE_MODE_KEY = 'nhp-touch-task-release-mode';   // touch-anywhere task
 const RELEASE_MODES = ['none', 'quick', 'any'];
 const COLORS_KEY = 'nhp-touch-task-dot-colors';          // dot colors, remembered per task
 const MAX_HOLD_KEY = 'nhp-touch-task-max-hold';           // quick-release window, remembered
-const MIN_HOLD_KEY = 'nhp-touch-task-min-hold';           // quick/any release: minimum hold, remembered
+const MIN_HOLD_KEY = 'nhp-touch-task-min-hold';           // quick/any release: minimum hold (lowest), remembered
+const MIN_HOLD_MAX_KEY = 'nhp-touch-task-min-hold-max';   // quick/any release: minimum hold (highest), remembered
+const LAST_LEVEL_KEY = 'nhp-touch-task-last-level';       // { subject: { level, name, iso } } of each subject's last juice session
 const RELEASE_SETTLE_KEY = 'nhp-touch-task-release-settle'; // quick/any release: stay-lifted time, remembered
 const ITI_OPACITY_KEY = 'nhp-touch-task-iti-opacity';     // cue dot opacity during the interval, remembered
 const PRE_TOUCH_OPACITY_KEY = 'nhp-touch-task-pre-touch-opacity'; // touch-the-cue-dot: opacity before a touch, remembered
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+let levelSettingsOpen = false; // start screen: "Adjust settings" open? (here, before startup uses it)
 
 // Remembered settings. localStorage can throw (storage off, private mode);
 // the task then just uses its defaults. Strings are stored as-is, anything
@@ -345,7 +354,8 @@ function logEvent(type, detail) {
   els.sideType.addEventListener('change', saveSideFields);
   els.blockTrials.addEventListener('input', saveSideFields);
   loadMaxHold();
-  for (const el of [els.maxHold, els.minHold, els.releaseSettle]) el.addEventListener('input', saveMaxHold);
+  for (const el of [els.maxHold, els.minHold, els.minHoldMax, els.releaseSettle]) el.addEventListener('input', saveMaxHold);
+  setupLevels();
   loadItiOpacity();
   for (const el of [els.itiOpacity, els.preTouchOpacity]) el.addEventListener('input', saveItiOpacity);
 
@@ -450,38 +460,138 @@ function releaseChosen() { return isAnywhereMode(els.taskMode.value) && els.rele
 function loadMaxHold() {
   els.maxHold.value = loadSetting(MAX_HOLD_KEY) ?? CONFIG.maxHoldMs;
   els.minHold.value = loadSetting(MIN_HOLD_KEY) ?? CONFIG.minHoldMs;
+  els.minHoldMax.value = loadSetting(MIN_HOLD_MAX_KEY) ?? els.minHold.value;
   els.releaseSettle.value = loadSetting(RELEASE_SETTLE_KEY) ?? CONFIG.releaseSettleMs;
   readMaxHold();
 }
 function saveMaxHold() {
   const r = readMaxHold();
   if (r.maxOk) saveSetting(MAX_HOLD_KEY, String(r.ms));
-  if (r.minOk) saveSetting(MIN_HOLD_KEY, String(r.minMs));
+  if (r.minOk) { saveSetting(MIN_HOLD_KEY, String(r.minMs)); saveSetting(MIN_HOLD_MAX_KEY, String(r.minMaxMs)); }
   if (r.settleOk) saveSetting(RELEASE_SETTLE_KEY, String(r.settleMs));
 }
-// Check the release boxes (minimum hold, stay-lifted time; quick release: the window).
-// Returns { ok, ms (window), minMs, settleMs, maxOk, minOk, settleOk, message }.
+// Check the release boxes (minimum hold range, stay-lifted time; quick release: the window).
+// The minimum hold is a range [min, minMax]: each hold draws its own minimum
+// uniformly between the two (the same number twice = fixed).
+// Returns { ok, ms (window), minMs, minMaxMs, settleMs, maxOk, minOk, settleOk, message }.
 function readMaxHold() {
-  const v = fieldNumber(els.maxHold), min = fieldNumber(els.minHold), settle = fieldNumber(els.releaseSettle);
+  const v = fieldNumber(els.maxHold), min = fieldNumber(els.minHold), minMax = fieldNumber(els.minHoldMax), settle = fieldNumber(els.releaseSettle);
   const maxOk = Number.isFinite(v) && v >= 50 && v <= 10000;
-  const minOk = Number.isFinite(min) && min >= 0 && min <= 10000;
+  const inRange = (x) => Number.isFinite(x) && x >= 0 && x <= 10000;
+  const minOk = inRange(min) && inRange(minMax) && minMax >= min;
   const settleOk = Number.isFinite(settle) && settle >= 0 && settle <= 2000;
   const quick = quickReleaseChosen();
-  const ok = minOk && settleOk && (!quick || (maxOk && min < v));
-  const atLeast = min > 0 ? ` after holding at least ${min} ms` : '';
+  const ok = minOk && settleOk && (!quick || (maxOk && minMax < v));
+  const range = min === minMax ? `${min} ms` : `${min}–${minMax} ms (a new random minimum each trial)`;
+  const atLeast = minMax > 0 ? ` after holding at least ${range}` : '';
   const message = !releaseChosen() ? 'Juice as soon as a finger touches the screen.'
-    : !minOk ? 'Minimum hold: enter a number from 0 to 10000 ms (0 = none).'
+    : !minOk ? 'Minimum hold: enter two numbers from 0 to 10000 ms, the second at least the first (0 to 0 = none).'
     : !settleOk ? 'Stay lifted: enter a number from 0 to 2000 ms (0 = none).'
-    : !quick ? `Juice when the finger is lifted${atLeast || ', however long it was held'}.${min > 0 ? ' Shorter holds give nothing.' : ''}`
+    : !quick ? `Juice when the finger is lifted${atLeast || ', however long it was held'}.${minMax > 0 ? ' Shorter holds give nothing.' : ''}`
     : !maxOk ? 'Release window: enter a number from 50 to 10000 ms.'
     : !ok ? 'The minimum hold must be shorter than the release window.'
-    : min > 0 ? `Juice only if the finger is lifted between ${min} and ${v} ms after touching down. Shorter and longer holds give nothing.`
+    : minMax > 0 ? `Juice only if the finger is lifted after holding at least ${range} and within ${v} ms. Shorter and longer holds give nothing.`
     : `Juice only if the finger is lifted within ${v} ms (${(v / 1000).toFixed(2)} s). Longer holds give nothing.`;
   const settleNote = ok && releaseChosen() && settle > 0
     ? ` A lift counts once the finger has stayed off ${settle} ms (the juice comes that much later); a touch sooner continues the hold.` : '';
   els.releaseNote.textContent = message + settleNote;
-  return { ok, maxOk, minOk, settleOk, ms: maxOk ? Math.round(v) : CONFIG.maxHoldMs, minMs: minOk ? Math.round(min) : CONFIG.minHoldMs,
+  return { ok, maxOk, minOk, settleOk, ms: maxOk ? Math.round(v) : CONFIG.maxHoldMs,
+    minMs: minOk ? Math.round(min) : CONFIG.minHoldMs, minMaxMs: minOk ? Math.round(minMax) : CONFIG.minHoldMs,
     settleMs: settleOk ? Math.round(settle) : CONFIG.releaseSettleMs, message };
+}
+
+// ---------- Training levels (the tile ladder on the start screen) ----------
+// CONFIG.levels lists them. Tapping a tile sets the task, release option, side
+// and minimum hold boxes (under "Adjust settings"), and saves them as if typed.
+// The selected tile is whichever level the boxes match, so editing a box by
+// hand shows "Custom settings". The level is saved with the session; each
+// subject's last juice session's level is shown under the subject name.
+function setupLevels() {
+  CONFIG.levels.forEach((lv, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'level-tile';
+    b.innerHTML = `<b>${i + 1}</b>`;
+    b.append(lv.name);
+    b.addEventListener('click', () => applyLevel(i + 1));
+    els.levelLadder.appendChild(b);
+  });
+  els.levelSettingsBtn.addEventListener('click', () => { levelSettingsOpen = !levelSettingsOpen; refreshLevels(); });
+  // Any edit on the start screen may change which level matches (the boxes' own handlers run first).
+  for (const type of ['input', 'change']) els.startScreen.addEventListener(type, refreshLevels);
+  els.subjectInput.addEventListener('input', () => {
+    const last = lastLevelOf(els.subjectInput.value.trim());
+    if (last?.level && last.level <= CONFIG.levels.length && last.level !== matchLevel()) applyLevel(last.level);
+  });
+  levelSettingsOpen = !matchLevel(); // custom settings: show them
+  refreshLevels();
+}
+// The level (1, 2, ...) the start-screen boxes match, or null (custom).
+function matchLevel() {
+  const i = CONFIG.levels.findIndex((lv) => {
+    if (els.taskMode.value !== lv.taskMode || els.releaseMode.value !== lv.releaseMode) return false;
+    if (lv.taskMode === 'lateralTouch' && els.sideType.value !== lv.sideType) return false;
+    if (lv.sideType === 'blocked' && fieldNumber(els.blockTrials) !== lv.blockTrials) return false;
+    if (lv.releaseMode !== 'none') {
+      const [lo, hi] = lv.minHoldMs || [0, 0];
+      if (fieldNumber(els.minHold) !== lo || fieldNumber(els.minHoldMax) !== hi) return false;
+    }
+    return true;
+  });
+  return i < 0 ? null : i + 1;
+}
+function applyLevel(n) {
+  const lv = CONFIG.levels[n - 1];
+  els.taskMode.value = lv.taskMode;
+  els.releaseMode.value = lv.releaseMode;
+  if (lv.sideType) els.sideType.value = lv.sideType;
+  if (lv.blockTrials) els.blockTrials.value = lv.blockTrials;
+  if (lv.minHoldMs) [els.minHold.value, els.minHoldMax.value] = lv.minHoldMs;
+  saveSetting(TASK_MODE_KEY, lv.taskMode);
+  saveSetting(RELEASE_MODE_KEY, lv.releaseMode);
+  loadItiFields(); // each task remembers its own interval
+  saveSideFields();
+  saveMaxHold();
+  showSizeFields();
+  refreshPump();
+  els.startMsg.textContent = '';
+  refreshLevels();
+}
+function levelDescription(lv) {
+  const [lo, hi] = lv.minHoldMs || [0, 0];
+  const hold = lv.releaseMode === 'none' ? 'Juice as soon as a finger touches.'
+    : `Lift any time after holding at least ${lo === hi ? `${lo} ms` : `${lo}–${hi} ms (new random value each trial)`}.`;
+  const where = lv.taskMode !== 'lateralTouch' ? 'Dot in the center.'
+    : lv.sideType === 'blocked' ? `Dot switches sides every ${lv.blockTrials} rewarded trials, starting on the left.`
+    : lv.sideType === 'random' ? 'Dot on a random side each trial.'
+    : `Dot on the ${lv.sideType} half only.`;
+  return `${where} ${hold}`;
+}
+function refreshLevels() {
+  const n = matchLevel();
+  [...els.levelLadder.children].forEach((b, i) => b.classList.toggle('selected', i + 1 === n));
+  els.levelDesc.innerHTML = '';
+  const title = document.createElement('b');
+  title.textContent = n ? `Level ${n} · ${CONFIG.levels[n - 1].name}` : 'Custom settings';
+  els.levelDesc.append(title, ' — ', n ? levelDescription(CONFIG.levels[n - 1]) : 'the boxes below match no level.');
+  if (!n) levelSettingsOpen = true;
+  els.levelSettings.hidden = !levelSettingsOpen;
+  els.levelSettingsBtn.textContent = levelSettingsOpen ? 'Hide settings ▾' : 'Adjust settings ▸';
+  showLastLevel();
+}
+function lastLevelOf(subject) { return subject ? (loadJSON(LAST_LEVEL_KEY) || {})[subject] : null; }
+function saveLastLevel(subject, level) {
+  const all = loadJSON(LAST_LEVEL_KEY) || {};
+  all[subject] = { level, name: level ? CONFIG.levels[level - 1].name : 'Custom settings', iso: new Date().toISOString() };
+  saveSetting(LAST_LEVEL_KEY, all);
+}
+function showLastLevel() {
+  const subject = els.subjectInput.value.trim();
+  const last = lastLevelOf(subject);
+  if (!subject) { els.lastLevel.textContent = ''; return; }
+  if (!last) { els.lastLevel.textContent = `Last session: none recorded yet for ${subject}.`; return; }
+  const date = new Date(last.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  els.lastLevel.textContent = `Last session: ${last.level ? `Level ${last.level} · ${last.name}` : last.name} on ${date}`;
 }
 
 // ---------- Side of the dot (lateralized touch task) ----------
@@ -706,6 +816,8 @@ async function startSession(rewardMode) {
     if (problem) { els.startMsg.textContent = problem; return; }
   }
   saveSetting('lastSubject', subject);
+  const levelNum = matchLevel();
+  if (rewardMode === 'juice') saveLastLevel(subject, levelNum);
 
   // These must run right inside the tap (browsers require a user gesture
   // for fullscreen), so they come before any "await".
@@ -721,6 +833,8 @@ async function startSession(rewardMode) {
     sessionId: `${subject}_${compactIso(wall)}`,
     subject,
     appVersion: CONFIG.appVersion,
+    level: levelNum,                    // training level (1, 2, ...) or null for custom settings
+    levelName: levelNum ? CONFIG.levels[levelNum - 1].name : 'Custom',
     taskMode: els.taskMode.value,       // 'touchAnywhere', 'lateralTouch', 'buttonCue' or 'cueDotTouch'
     touchTrace: els.touchTrace.checked, // touch trace recorded this session?
     sideType: lateral ? sideCheck.type : null,             // lateralized task: 'left', 'right', 'blocked' or 'random'
@@ -733,7 +847,8 @@ async function startSession(rewardMode) {
     cueBigDiameterPx: sizeCheck.sizes.cueBig,     // the dot while juice flows
     cueHitRadiusPx: sizeCheck.sizes.cueHit,       // touch-the-cue-dot task
     maxHoldMs: quickReleaseChosen() ? holdCheck.ms : null, // quick release: release window
-    minHoldMs: releaseChosen() ? holdCheck.minMs : null,   // quick/any release: minimum hold
+    minHoldMs: releaseChosen() ? holdCheck.minMs : null,   // quick/any release: minimum hold, lowest
+    minHoldMaxMs: releaseChosen() ? holdCheck.minMaxMs : null, // quick/any release: minimum hold, highest (each hold draws between the two)
     releaseSettleMs: releaseChosen() ? holdCheck.settleMs : null, // quick/any release: stay-lifted time
     cueItiOpacityPct: opacityCheck.pct,           // touch-cue tasks: dot opacity during the interval
     cuePreTouchOpacityPct: isTouchCueMode(els.taskMode.value) ? opacityCheck.prePct : null, // touch-cue tasks: before a touch
@@ -805,6 +920,7 @@ async function endSession(reason) {
   els.startScreen.hidden = false;
   els.haltMsg.hidden = true;
   els.startMsg.textContent = (reason ? `Session ended and saved: ${reason}.` : 'Session ended and saved.') + ' ' + summary;
+  showLastLevel();
   refreshStartStatus();
   applyUpdateIfIdle();
 }
@@ -869,10 +985,10 @@ function judgeRelease(e) {
   const holdMs = e.timeStamp - h.timeStamp;
   const quick = isQuickRelease();
   const outcome = e.type === 'pointercancel' ? (quick ? 'holdTooLong' : 'touchCancelled')
-    : holdMs < (session.minHoldMs || 0) ? 'holdTooShort'
+    : holdMs < h.minHoldMs ? 'holdTooShort'
     : quick && holdMs > session.maxHoldMs ? 'holdTooLong'
     : null;
-  if (!outcome) touchReward(h, h.distPx, { holdMs, releasePerfMs: e.timeStamp, reTouches: h.reTouches });
+  if (!outcome) touchReward(h, h.distPx, { holdMs, releasePerfMs: e.timeStamp, reTouches: h.reTouches, minHoldMs: h.minHoldMs });
   else saveUnrewardedHold(h, e, holdMs, outcome);
   showDotOpacity(); // touch the cue dot: back to the pre-touch opacity unless it grew
 }
@@ -900,7 +1016,8 @@ function saveUnrewardedHold(h, e, holdMs, outcome) {
     touchDistPx: h.distPx ?? null, hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     releasePerfMs: e.timeStamp, releaseType: e.type === 'pointercancel' ? 'cancelled' : 'lifted',
     holdMs, reTouches: h.reTouches, releaseSettleMs: session.releaseSettleMs ?? null, releaseMode: session.releaseMode, quickRelease: quick, maxHoldMs: quick ? session.maxHoldMs : null,
-    minHoldMs: session.minHoldMs ?? null,
+    minHoldMs: session.minHoldMs != null ? h.minHoldMs : null, // this hold's minimum (drawn from the session's range)
+    level: session.level,
     ...lateralFields(),
     itiTouchesBefore: itiTouchCount,
     screenW: window.innerWidth, screenH: window.innerHeight,
@@ -910,9 +1027,16 @@ function saveUnrewardedHold(h, e, holdMs, outcome) {
 }
 
 // Start timing a hold; the outcome is decided on release (onTouchRelease).
+// Each hold draws its own minimum, uniformly between the session's lowest and
+// highest (touch anywhere and lateralized only; 0 otherwise).
 function holdTouch(e, distPx) {
   heldTouch = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp, pointerType: e.pointerType, distPx,
-    reTouches: 0, lift: null, settleTimer: null };
+    reTouches: 0, lift: null, settleTimer: null, minHoldMs: drawMinHold() };
+}
+function drawMinHold() {
+  if (!isAnywhereMode(session.taskMode) || session.minHoldMs == null) return 0;
+  const lo = session.minHoldMs, hi = session.minHoldMaxMs ?? lo;
+  return Math.round(lo + Math.random() * (hi - lo));
 }
 
 // ---------- Touch trace ----------
@@ -1178,7 +1302,8 @@ document.addEventListener('keydown', (e) => {
 // dist: touch the cue dot, distance from its center; hold: release tasks, the hold.
 async function touchReward(e, dist, hold) {
   const touch = { touchX: e.clientX, touchY: e.clientY, touchPerfMs: e.timeStamp, pointerType: e.pointerType,
-    touchDistPx: dist ?? null, holdMs: hold?.holdMs ?? null, releasePerfMs: hold?.releasePerfMs ?? null, reTouches: hold?.reTouches ?? null };
+    touchDistPx: dist ?? null, holdMs: hold?.holdMs ?? null, releasePerfMs: hold?.releasePerfMs ?? null, reTouches: hold?.reTouches ?? null,
+    minHoldMs: hold?.minHoldMs ?? null };
   touchLockedUntil = Infinity; // no second touch reward until this one has finished
   counts.hit++;
   if (session.rewardMode !== 'juice') { // practice: grow the dot, no juice
@@ -1403,7 +1528,7 @@ function showDotOpacity() {
 // so it is fully opaque exactly when a lift would pay.
 function startHoldRamp() {
   showDotOpacity(); // full opacity is the end state (and the fallback)
-  const min = isAnywhereMode(session.taskMode) ? (session.minHoldMs || 0) : 0;
+  const min = heldTouch?.minHoldMs || 0; // this hold's minimum
   const from = (session.cuePreTouchOpacityPct ?? 100) / 100;
   if (min <= 0 || from >= 1 || !els.dot.animate) return;
   dotRamp = els.dot.animate([{ opacity: from }, { opacity: 1 }], { duration: min, easing: 'linear', fill: 'forwards' });
@@ -1476,7 +1601,8 @@ function cueJuiceStarted(source, plannedMs, speedPct, touch) {
     releaseMode: anywhere ? session.releaseMode : null,
     quickRelease: anywhere ? session.quickRelease : null,
     maxHoldMs: isQuickRelease() ? session.maxHoldMs : null,
-    minHoldMs: anywhere ? (session.minHoldMs ?? null) : null,
+    minHoldMs: anywhere && session.minHoldMs != null ? (touch?.minHoldMs ?? null) : null, // touch rewards: this hold's minimum
+    level: session.level,
     hitRadiusPx: session.taskMode === 'cueDotTouch' ? session.cueHitRadiusPx : null,
     missesBefore: session.taskMode === 'cueDotTouch' ? cueMissCount : null, // touches outside the hit radius since the last reward
     ...lateralFields(),
@@ -1821,11 +1947,11 @@ async function refreshStartStatus() {
 // One line of counts for a session (shown on the start screen when it ends).
 function sessionSummary() {
   const c = counts;
-  return `${TASK_NAMES[session.taskMode] || session.taskMode}${session.sideType ? ', ' + session.sideType : ''}` +
+  return `${session.level ? `Level ${session.level} (${session.levelName}), ` : ''}${TASK_NAMES[session.taskMode] || session.taskMode}${session.sideType ? ', ' + session.sideType : ''}` +
     `${session.quickRelease ? ', quick release' : session.releaseMode === 'any' ? ', any release' : ''}, ${session.rewardMode === 'juice' ? 'juice' : 'practice'}: ` +
     `${trialNum} trials, ${c.hit} touch rewards, ${c.miss} misses` +
     (session.quickRelease ? `, held too long ${c.holdTooLong}` : '') +
-    (session.minHoldMs ? `, held too short ${c.holdTooShort}` : '') +
+    (session.minHoldMaxMs ? `, held too short ${c.holdTooShort}` : '') +
     (session.taskMode === 'lateralTouch' ? `, wrong side ${c.wrongSide}` : '') +
     `; juice delivered ${c.rewardsDelivered} (+${c.manualRewards} manual, +${c.physicalRewards} physical button)` +
     (c.rewardFailures ? `, ${c.rewardFailures} reward failures` : '') +

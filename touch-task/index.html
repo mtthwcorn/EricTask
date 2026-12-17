@@ -27,25 +27,57 @@
     <h1>NHP Touch Task <span id="version"></span></h1>
     <label for="subject-input">Subject</label>
     <input id="subject-input" type="text" autocomplete="off" autocapitalize="off" placeholder="e.g. monkeyA">
-    <label for="task-mode">Task</label>
-    <select id="task-mode">
-      <option value="touchAnywhere">Touch anywhere (dot grows, juice on a touch or the button)</option>
-      <option value="lateralTouch">Lateralized touch (dot on one half; juice only for touching that half)</option>
-      <option value="buttonCue">Button cue (dot grows when juice is given by hand)</option>
-      <option value="cueDotTouch">Touch the cue dot (touch the dot and let go for juice, or the button)</option>
-    </select>
-    <div id="side-row" hidden>
-      <label for="side-type">Side of the dot</label>
-      <select id="side-type">
-        <option value="left">Left (every trial)</option>
-        <option value="right">Right (every trial)</option>
-        <option value="blocked">Blocked (left for a block, then right, and so on)</option>
-        <option value="random">Random (each trial)</option>
+    <p id="last-level" class="hint"></p>
+    <label>Level</label>
+    <div id="level-ladder"></div>
+    <div id="level-groups">
+      <span style="grid-column: span 5">Dot in the center</span>
+      <span style="grid-column: span 4">Dot on one side</span>
+    </div>
+    <p id="level-desc"></p>
+    <button type="button" id="level-settings-btn" class="link">Adjust settings ▸</button>
+    <!-- The settings a level sets. Hidden unless "Adjust settings" is open
+         (or the settings match no level). Changing them gives "Custom settings". -->
+    <div id="level-settings" hidden>
+      <label for="task-mode">Task</label>
+      <select id="task-mode">
+        <option value="touchAnywhere">Touch anywhere (dot grows, juice on a touch or the button)</option>
+        <option value="lateralTouch">Lateralized touch (dot on one half; juice only for touching that half)</option>
+        <option value="buttonCue">Button cue (dot grows when juice is given by hand)</option>
+        <option value="cueDotTouch">Touch the cue dot (touch the dot and let go for juice, or the button)</option>
       </select>
-      <span id="block-trials-box" hidden>
-        block of <input id="block-trials" type="number" min="1" max="1000" step="1" inputmode="numeric" aria-label="Trials per block"> rewarded trials
-      </span>
-      <span id="side-note" class="hint"></span>
+      <div id="side-row" hidden>
+        <label for="side-type">Side of the dot</label>
+        <select id="side-type">
+          <option value="left">Left (every trial)</option>
+          <option value="right">Right (every trial)</option>
+          <option value="blocked">Blocked (left for a block, then right, and so on)</option>
+          <option value="random">Random (each trial)</option>
+        </select>
+        <span id="block-trials-box" hidden>
+          block of <input id="block-trials" type="number" min="1" max="1000" step="1" inputmode="numeric" aria-label="Trials per block"> rewarded trials
+        </span>
+        <span id="side-note" class="hint"></span>
+      </div>
+      <div id="release-row" hidden>
+        <label for="release-mode">Release</label>
+        <select id="release-mode">
+          <option value="none">No release needed (juice on touch)</option>
+          <option value="quick">Quick release (juice when the finger is lifted in time)</option>
+          <option value="any">Any release (juice when the finger is lifted, however long it was held)</option>
+        </select>
+        <span id="min-hold-box" hidden>
+          held at least <input id="min-hold" type="number" min="0" max="10000" step="5" inputmode="numeric" aria-label="Minimum hold, lowest (milliseconds)">
+          to <input id="min-hold-max" type="number" min="0" max="10000" step="5" inputmode="numeric" aria-label="Minimum hold, highest (milliseconds)"> ms
+        </span>
+        <span id="max-hold-box" hidden>
+          and lifted within <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric" aria-label="Release within (milliseconds)"> ms
+        </span>
+        <span id="release-settle-box" hidden>
+          · stay lifted <input id="release-settle" type="number" min="0" max="2000" step="10" inputmode="numeric" aria-label="Stay lifted (milliseconds)"> ms
+        </span>
+        <span id="release-note" class="hint"></span>
+      </div>
     </div>
     <label for="iti-min">Inter-trial interval (seconds)</label>
     <input id="iti-min" type="number" min="0" max="60" step="0.1" inputmode="decimal"> to
@@ -55,24 +87,6 @@
       <label for="cue-small">Dot size (pixels across)</label>
       waiting <input id="cue-small" type="number" min="10" max="3000" step="10" inputmode="numeric">
       while juice flows <input id="cue-big" type="number" min="10" max="3000" step="10" inputmode="numeric">
-    </div>
-    <div id="release-row" hidden>
-      <label for="release-mode">Release</label>
-      <select id="release-mode">
-        <option value="none">No release needed (juice on touch)</option>
-        <option value="quick">Quick release (juice when the finger is lifted in time)</option>
-        <option value="any">Any release (juice when the finger is lifted, however long it was held)</option>
-      </select>
-      <span id="min-hold-box" hidden>
-        held at least <input id="min-hold" type="number" min="0" max="10000" step="50" inputmode="numeric" aria-label="Minimum hold (milliseconds)"> ms
-      </span>
-      <span id="max-hold-box" hidden>
-        and lifted within <input id="max-hold" type="number" min="50" max="10000" step="50" inputmode="numeric" aria-label="Release within (milliseconds)"> ms
-      </span>
-      <span id="release-settle-box" hidden>
-        · stay lifted <input id="release-settle" type="number" min="0" max="2000" step="10" inputmode="numeric" aria-label="Stay lifted (milliseconds)"> ms
-      </span>
-      <span id="release-note" class="hint"></span>
     </div>
     <div id="iti-opacity-row" hidden>
       <label for="iti-opacity">Dot opacity (%)</label>

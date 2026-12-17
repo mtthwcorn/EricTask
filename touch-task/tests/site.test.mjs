@@ -24,3 +24,26 @@ test('CACHE_VERSION in sw.js matches appVersion in config.js', async () => {
   const appVersion = config.match(/appVersion: '([^']+)'/)[1];
   assert.equal(cacheVersion, appVersion, 'bump both together');
 });
+
+test('every element task.js looks up exists in index.html', async () => {
+  const [html, js] = await Promise.all([read('index.html'), read('task.js')]);
+  for (const [, id] of js.matchAll(/\$\('([^']+)'\)/g)) assert.ok(html.includes(`id="${id}"`), `#${id} is used by task.js but missing from index.html`);
+});
+
+test('every training level in config.js is well-formed', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const CONFIG = runInNewContext((await read('config.js')) + '\nCONFIG');
+  assert.ok(CONFIG.levels.length >= 1);
+  for (const [i, lv] of CONFIG.levels.entries()) {
+    const at = `level ${i + 1} (${lv.name})`;
+    assert.ok(lv.name, `${at}: needs a name`);
+    assert.ok(['touchAnywhere', 'lateralTouch'].includes(lv.taskMode), `${at}: taskMode`);
+    assert.ok(['none', 'quick', 'any'].includes(lv.releaseMode), `${at}: releaseMode`);
+    if (lv.taskMode === 'lateralTouch') assert.ok(['left', 'right', 'blocked', 'random'].includes(lv.sideType), `${at}: sideType`);
+    if (lv.sideType === 'blocked') assert.ok(Number.isInteger(lv.blockTrials) && lv.blockTrials >= 1, `${at}: blockTrials`);
+    if (lv.releaseMode !== 'none') {
+      const [lo, hi] = lv.minHoldMs;
+      assert.ok(Number.isInteger(lo) && Number.isInteger(hi) && lo >= 0 && hi >= lo && hi <= 10000, `${at}: minHoldMs [lo, hi]`);
+    }
+  }
+});

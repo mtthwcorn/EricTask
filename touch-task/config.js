@@ -19,7 +19,7 @@ const CONFIG = {
   // Shown on the start screen and saved with every session, so you always
   // know which version of the task produced a given data file.
   // Keep this in step with CACHE_VERSION in sw.js.
-  appVersion: '0.14.2',
+  appVersion: '0.15.0',
 
   // ---------------- Which task ----------------
   // Chosen on the start screen; this is only the choice used the very first
@@ -35,6 +35,27 @@ const CONFIG = {
   //   'cueDotTouch' — only a touch ON the dot (within the hit radius, set on
   //                the start screen) gives juice
   defaultTaskMode: 'touchAnywhere',
+
+  // ---------------- Training levels ----------------
+  // The numbered tiles on the start screen. Tapping one sets the task, the
+  // release option, the side of the dot and the minimum hold to these values
+  // (the other settings — interval, sizes, opacity, color — stay as they are).
+  // minHoldMs: [lowest, highest] ms; each hold draws its own minimum uniformly
+  // between the two (the same number twice = a fixed minimum). Any release:
+  // the finger may be lifted any time after the minimum. Changing a level's
+  // settings by hand gives "Custom settings". Sessions and trials save the
+  // level number (null for custom) and name.
+  levels: [
+    { name: 'Touch',     taskMode: 'touchAnywhere', releaseMode: 'none' },
+    { name: 'Tap',       taskMode: 'touchAnywhere', releaseMode: 'any', minHoldMs: [25, 25] },
+    { name: 'Hold 1',    taskMode: 'touchAnywhere', releaseMode: 'any', minHoldMs: [100, 150] },
+    { name: 'Hold 2',    taskMode: 'touchAnywhere', releaseMode: 'any', minHoldMs: [100, 250] },
+    { name: 'Hold 3',    taskMode: 'touchAnywhere', releaseMode: 'any', minHoldMs: [200, 350] },
+    { name: 'Left',      taskMode: 'lateralTouch', sideType: 'left',    releaseMode: 'any', minHoldMs: [200, 350] },
+    { name: 'Right',     taskMode: 'lateralTouch', sideType: 'right',   releaseMode: 'any', minHoldMs: [200, 350] },
+    { name: 'Block L·R', taskMode: 'lateralTouch', sideType: 'blocked', blockTrials: 10, releaseMode: 'any', minHoldMs: [200, 350] },
+    { name: 'Rand L·R',  taskMode: 'lateralTouch', sideType: 'random',  releaseMode: 'any', minHoldMs: [200, 350] },
+  ],
 
   // ---------------- The dot ----------------
   cueColor: '#00a651',      // green (default; set on the start screen)
